@@ -368,7 +368,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_NativeQuicBridge_nativeUh
 /// Send framed ZHTP request on an existing Quinn handle
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_NativeQuicBridge_nativeUhpQuicRequest<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jni::sys::jlong,
     request_bytes: JByteArray<'local>,
@@ -379,11 +379,11 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_NativeQuicBridge_nativeUh
     };
 
     if request.is_empty() {
-        return create_error_map(&mut env, "Request bytes are empty".to_string());
+        return create_error_map(&env, "Request bytes are empty".to_string());
     }
 
     let result = uhp_quinn::quic_request(handle as u64, &request);
-    create_quinn_bytes_map(&mut env, result)
+    create_quinn_bytes_map(&env, result)
 }
 
 /// Send authenticated ZHTP request using stored UHP session
@@ -1459,7 +1459,7 @@ fn put_string(env: &mut JNIEnv, map: &JObject, key: &str, value: &str) {
 /// Returns JSON `{ "publicKeyHex": "...", "secretKeyHex": "..." }`.
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_NativeIdentityProvisioning_nativeGenerateGrantKeypair<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> JString<'local> {
     match identity_bridge::generate_grant_dilithium5_keypair() {

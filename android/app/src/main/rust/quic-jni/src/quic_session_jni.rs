@@ -259,7 +259,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeInbound
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeInboundRead<'l>(
-    mut env: JNIEnv<'l>,
+    env: JNIEnv<'l>,
     _class: JClass<'l>,
     stream: jlong,
     timeout_ms: jint,
@@ -289,12 +289,12 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeInbound
                     .map(|j| j.into_raw())
                     .unwrap_or(ptr::null_mut())
             } else {
-                empty_byte_array(&mut env).into_raw()
+                empty_byte_array(&env).into_raw()
             };
             unsafe { zhtp_quic_session_inbound_frame_free(out_ptr, out_len) };
             result
         }
-        1 => empty_byte_array(&mut env).into_raw(),
+        1 => empty_byte_array(&env).into_raw(),
         _ => ptr::null_mut(),
     }
 }
