@@ -187,32 +187,31 @@ const conversationsReported = new Set<string>();
 /**
  * Claim the one-time welcome bonus. Fired on identity activation.
  *
- * A just-created identity may not be committed on-chain yet (register
- * returns before finality, ~block interval later), so the rewards
- * endpoint can reject early attempts — hence the backoff. Failures
- * re-arm `welcomeFired` so the next launch / re-activation retries
- * (the bonus is lifetime-idempotent server-side).
+ * Long fire-and-forget: register returns before on-chain finality, so we
+ * retry across ~0s / 15s / 40s wall time in this session (sequential sleeps).
+ * Terminal outcomes leave `welcomeFired` true (no hammering): awarded,
+ * already claimed, underfunded spend delegate. Transient soft fails and
+ * transport/HTTP throws re-arm so the next activation retries. Server is
+ * lifetime-idempotent.
  */
 export async function fireWelcomeClaim(
   did: string | null | undefined,
 ): Promise<void> {
   if (!did || welcomeFired) return;
   welcomeFired = true;
-  // Cover registration finality (~20–30s) plus a late retry.
-  const backoffMs = [0, 10_000, 25_000, 45_000];
+  // Sequential sleeps → claims at ~0s, ~15s, ~40s wall (covers ~1–2 blocks).
+  const backoffMs = [0, 15_000, 25_000];
   for (let attempt = 0; attempt < backoffMs.length; attempt++) {
     if (backoffMs[attempt] > 0) await sleep(backoffMs[attempt]);
     try {
       const result = await claimReward(did, 'welcome');
-      // Server-side soft failure (e.g. not yet registered, settlement
-      // unavailable) still returns a body — only hard transport/HTTP
-      // errors throw. Treat non-awarded non-idempotent outcomes as
-      // retriable on next launch.
-      if (result?.awarded || result?.reason === 'welcome_already_claimed') {
-        return;
-      }
+      // Terminal — leave welcomeFired true.
+      if (result.awarded) return;
+      if (result.reason === 'welcome_already_claimed') return;
+      if (isInsufficientRewardLiquidity(result)) return;
+      // Other awarded:false soft outcomes (e.g. not final yet) → retry / re-arm.
     } catch {
-      // Keep retrying within this launch.
+      // Transport / 503 — keep retrying within this launch.
     }
   }
   // Re-arm so the next identity activation / app launch retries.
