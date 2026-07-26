@@ -265,3 +265,20 @@ pub fn build_token_burn_transaction(
     zhtp_client::build_burn_tx(&identity, &token_id_arr, amount, chain_id)
         .map_err(|e| anyhow::anyhow!("Failed to build token burn transaction: {}", e))
 }
+
+/// Standalone Dilithium5 keypair for dual-auth grants (not DID keys).
+/// Returns (public_key_hex, secret_key_hex).
+pub fn generate_grant_dilithium5_keypair() -> Result<(String, String)> {
+    let (pk, sk) = lib_crypto::post_quantum::dilithium::dilithium5_keypair();
+    Ok((hex::encode(pk), hex::encode(sk)))
+}
+
+/// Sign message bytes with raw Dilithium5 secret key (hex). Returns hex sig.
+pub fn sign_with_grant_secret_key(secret_key_hex: &str, message: &str) -> Result<String> {
+    let sk = hex::decode(secret_key_hex.trim().trim_start_matches("0x"))
+        .map_err(|e| anyhow::anyhow!("invalid secret_key_hex: {}", e))?;
+    let sig = lib_crypto::post_quantum::dilithium::dilithium5_sign(message.as_bytes(), &sk)
+        .map_err(|e| anyhow::anyhow!("grant sign failed: {}", e))?;
+    Ok(hex::encode(sig))
+}
+

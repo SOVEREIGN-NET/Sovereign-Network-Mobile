@@ -674,6 +674,44 @@ class NativeIdentityProvisioningBridge {
    * Sign an arbitrary message with Dilithium keypair
    * Returns hex-encoded signature
    */
+
+  /**
+   * Dilithium5 keypair for dual-auth **grants** (never DID keys).
+   * Store secretKeyHex only via GrantVaultService.
+   */
+  async generateGrantKeypair(): Promise<{
+    publicKeyHex: string;
+    secretKeyHex: string;
+  }> {
+    if (!this.nativeModule) {
+      throw new Error('NativeIdentityProvisioning not available on this platform');
+    }
+    if (typeof this.nativeModule.generateGrantKeypair !== 'function') {
+      throw new Error(
+        'generateGrantKeypair not available — rebuild native (lib-client Dilithium5 grant FFI)',
+      );
+    }
+    return await this.nativeModule.generateGrantKeypair();
+  }
+
+  /**
+   * Sign UTF-8 message with grant Dilithium5 secret key hex (exercise proof).
+   */
+  async signWithGrantSecretKey(params: {
+    secretKeyHex: string;
+    message: string;
+  }): Promise<{ signatureHex: string }> {
+    if (!this.nativeModule) {
+      throw new Error('NativeIdentityProvisioning not available on this platform');
+    }
+    if (typeof this.nativeModule.signWithGrantSecretKey !== 'function') {
+      throw new Error(
+        'signWithGrantSecretKey not available — rebuild native bridges',
+      );
+    }
+    return await this.nativeModule.signWithGrantSecretKey(params);
+  }
+
   async signMessage(message: string): Promise<string> {
     if (!this.nativeModule) {
       throw new Error(

@@ -1454,3 +1454,52 @@ fn put_string(env: &mut JNIEnv, map: &JObject, key: &str, value: &str) {
         }
     }
 }
+
+/// Generate Dilithium5 grant keypair (dual-auth, not DID).
+/// Returns JSON `{ "publicKeyHex": "...", "secretKeyHex": "..." }`.
+#[no_mangle]
+pub extern "system" fn Java_com_sovereignnetworkmobile_NativeIdentityProvisioning_nativeGenerateGrantKeypair<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> JString<'local> {
+    match identity_bridge::generate_grant_dilithium5_keypair() {
+        Ok((pk, sk)) => {
+            let json = format!(
+                "{{\"publicKeyHex\":\"{}\",\"secretKeyHex\":\"{}"}}",
+                pk, sk
+            );
+            env.new_string(&json).unwrap_or_default()
+        }
+        Err(e) => {
+            log::error!("generate_grant_dilithium5_keypair failed: {}", e);
+            env.new_string("").unwrap_or_default()
+        }
+    }
+}
+
+/// Sign UTF-8 message with grant Dilithium5 secret key hex.
+/// Returns hex signature or empty on error.
+#[no_mangle]
+pub extern "system" fn Java_com_sovereignnetworkmobile_NativeIdentityProvisioning_nativeSignWithGrantSecretKey<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    secret_key_hex: JString<'local>,
+    message: JString<'local>,
+) -> JString<'local> {
+    let sk: String = match env.get_string(&secret_key_hex) {
+        Ok(s) => s.into(),
+        Err(_) => return env.new_string("").unwrap_or_default(),
+    };
+    let msg: String = match env.get_string(&message) {
+        Ok(s) => s.into(),
+        Err(_) => return env.new_string("").unwrap_or_default(),
+    };
+    match identity_bridge::sign_with_grant_secret_key(&sk, &msg) {
+        Ok(sig) => env.new_string(&sig).unwrap_or_default(),
+        Err(e) => {
+            log::error!("sign_with_grant_secret_key failed: {}", e);
+            env.new_string("").unwrap_or_default()
+        }
+    }
+}
+
