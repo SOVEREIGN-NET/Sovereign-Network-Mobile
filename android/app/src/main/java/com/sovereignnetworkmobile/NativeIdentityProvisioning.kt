@@ -39,6 +39,11 @@ class NativeIdentityProvisioning(reactContext: ReactApplicationContext) :
             0x0c.toByte(), 0xac.toByte(), 0x15.toByte(), 0x47.toByte()
         )
 
+        @JvmStatic private external fun nativeGenerateGrantKeypair(): String
+        @JvmStatic private external fun nativeSignWithGrantSecretKey(
+            secretKeyHex: String, message: String
+        ): String
+
         @JvmStatic private external fun nativeBuildTokenCreate(
             identityJson: String, name: String, symbol: String,
             initialSupplyAtoms: String, decimals: Int,
@@ -1254,6 +1259,61 @@ class NativeIdentityProvisioning(reactContext: ReactApplicationContext) :
     }
 
     // ─── Message signing ───
+
+
+    /**
+     * Dilithium5 keypair for dual-auth grants (NOT DID keys).
+     * Secret must be stored only via GrantVaultService.
+     */
+    @ReactMethod
+    fun generateGrantKeypair(promise: Promise) {
+        executor.execute {
+            try {
+                val json = nativeGenerateGrantKeypair()
+                if (json.isEmpty()) {
+                    promise.reject("CRYPTO_ERROR", "Failed to generate grant Dilithium5 keypair")
+                    return@execute
+                }
+                val obj = org.json.JSONObject(json)
+                promise.resolve(WritableNativeMap().apply {
+                    putString("publicKeyHex", obj.getString("publicKeyHex"))
+                    putString("secretKeyHex", obj.getString("secretKeyHex"))
+                })
+            } catch (e: Exception) {
+                Log.e(TAG, "generateGrantKeypair failed", e)
+                promise.reject("CRYPTO_ERROR", e.message, e)
+            }
+        }
+    }
+
+    /**
+     * Sign UTF-8 message with grant secret key hex (exercise proof).
+     * Params: { secretKeyHex, message }
+     */
+    @ReactMethod
+    fun signWithGrantSecretKey(params: ReadableMap, promise: Promise) {
+        executor.execute {
+            try {
+                val sk = params.getString("secretKeyHex") ?: ""
+                val message = params.getString("message") ?: ""
+                if (sk.isEmpty() || message.isEmpty()) {
+                    promise.reject("INVALID_PARAMS", "secretKeyHex and message required")
+                    return@execute
+                }
+                val sig = nativeSignWithGrantSecretKey(sk, message)
+                if (sig.isEmpty()) {
+                    promise.reject("SIGNING_ERROR", "grant Dilithium5 sign failed")
+                    return@execute
+                }
+                promise.resolve(WritableNativeMap().apply {
+                    putString("signatureHex", sig)
+                })
+            } catch (e: Exception) {
+                Log.e(TAG, "signWithGrantSecretKey failed", e)
+                promise.reject("SIGNING_ERROR", e.message, e)
+            }
+        }
+    }
 
     @ReactMethod
     fun signMessage(message: String, promise: Promise) {

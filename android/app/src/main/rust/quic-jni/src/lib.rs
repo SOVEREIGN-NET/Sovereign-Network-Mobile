@@ -368,7 +368,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_NativeQuicBridge_nativeUh
 /// Send framed ZHTP request on an existing Quinn handle
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_NativeQuicBridge_nativeUhpQuicRequest<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jni::sys::jlong,
     request_bytes: JByteArray<'local>,
@@ -379,11 +379,11 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_NativeQuicBridge_nativeUh
     };
 
     if request.is_empty() {
-        return create_error_map(&mut env, "Request bytes are empty".to_string());
+        return create_error_map(&env, "Request bytes are empty".to_string());
     }
 
     let result = uhp_quinn::quic_request(handle as u64, &request);
-    create_quinn_bytes_map(&mut env, result)
+    create_quinn_bytes_map(&env, result)
 }
 
 /// Send authenticated ZHTP request using stored UHP session
@@ -1454,3 +1454,52 @@ fn put_string(env: &mut JNIEnv, map: &JObject, key: &str, value: &str) {
         }
     }
 }
+
+/// Generate Dilithium5 grant keypair (dual-auth, not DID).
+/// Returns JSON `{ "publicKeyHex": "...", "secretKeyHex": "..." }`.
+#[no_mangle]
+pub extern "system" fn Java_com_sovereignnetworkmobile_NativeIdentityProvisioning_nativeGenerateGrantKeypair<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> JString<'local> {
+    match identity_bridge::generate_grant_dilithium5_keypair() {
+        Ok((pk, sk)) => {
+            let json = format!(
+                "{{\"publicKeyHex\":\"{}\",\"secretKeyHex\":\"{}"}}",
+                pk, sk
+            );
+            env.new_string(&json).unwrap_or_default()
+        }
+        Err(e) => {
+            log::error!("generate_grant_dilithium5_keypair failed: {}", e);
+            env.new_string("").unwrap_or_default()
+        }
+    }
+}
+
+/// Sign UTF-8 message with grant Dilithium5 secret key hex.
+/// Returns hex signature or empty on error.
+#[no_mangle]
+pub extern "system" fn Java_com_sovereignnetworkmobile_NativeIdentityProvisioning_nativeSignWithGrantSecretKey<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    secret_key_hex: JString<'local>,
+    message: JString<'local>,
+) -> JString<'local> {
+    let sk: String = match env.get_string(&secret_key_hex) {
+        Ok(s) => s.into(),
+        Err(_) => return env.new_string("").unwrap_or_default(),
+    };
+    let msg: String = match env.get_string(&message) {
+        Ok(s) => s.into(),
+        Err(_) => return env.new_string("").unwrap_or_default(),
+    };
+    match identity_bridge::sign_with_grant_secret_key(&sk, &msg) {
+        Ok(sig) => env.new_string(&sig).unwrap_or_default(),
+        Err(e) => {
+            log::error!("sign_with_grant_secret_key failed: {}", e);
+            env.new_string("").unwrap_or_default()
+        }
+    }
+}
+

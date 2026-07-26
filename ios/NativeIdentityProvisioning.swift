@@ -2030,6 +2030,52 @@ class NativeIdentityProvisioning: NSObject, UIDocumentPickerDelegate {
     // MARK: - Generic Message Signing (Dilithium)
 
     /// Sign an arbitrary message and return hex signature
+
+    /// Dilithium5 grant keypair (dual-auth). Secret must go to GrantVault only.
+    @objc
+    func generateGrantKeypair(
+        _ resolve: @escaping RCTPromiseResolveBlock,
+        reject: @escaping RCTPromiseRejectBlock
+    ) {
+        queue.async {
+            do {
+                let kp = try ZhtpClient.generateGrantKeypair()
+                resolve([
+                    "publicKeyHex": kp.publicKeyHex,
+                    "secretKeyHex": kp.secretKeyHex,
+                ])
+            } catch {
+                reject("CRYPTO_ERROR", "generateGrantKeypair failed: \(error)", error)
+            }
+        }
+    }
+
+    /// Sign message with grant secret key hex.
+    @objc
+    func signWithGrantSecretKey(
+        _ params: NSDictionary,
+        resolve: @escaping RCTPromiseResolveBlock,
+        reject: @escaping RCTPromiseRejectBlock
+    ) {
+        queue.async {
+            do {
+                guard let sk = params["secretKeyHex"] as? String,
+                      let message = params["message"] as? String,
+                      !sk.isEmpty, !message.isEmpty else {
+                    reject("INVALID_PARAMS", "secretKeyHex and message required", nil)
+                    return
+                }
+                let sig = try ZhtpClient.signWithGrantSecretKey(
+                    secretKeyHex: sk,
+                    message: message
+                )
+                resolve(["signatureHex": sig])
+            } catch {
+                reject("SIGNING_ERROR", "signWithGrantSecretKey failed: \(error)", error)
+            }
+        }
+    }
+
     @objc
     func signMessage(
         _ message: String,

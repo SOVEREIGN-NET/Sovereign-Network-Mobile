@@ -64,3 +64,4 @@ export type {
   TokenListResponse,
   TokenResponse,
 } from './token';
+export * from './grants';

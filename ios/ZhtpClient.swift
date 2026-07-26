@@ -99,6 +99,26 @@ private func cIdentityGetMasterSeed(_ handle: UnsafeMutableRawPointer) -> ByteBu
 private func cSignRegistrationProof(_ handle: UnsafeMutableRawPointer, _ timestamp: UInt64) -> ByteBuffer
 
 // Sign arbitrary message bytes (keeps private keys in Rust)
+
+/// Standalone Dilithium5 keypair for dual-auth grants (not DID keys).
+/// Writes 2592-byte pk and 4864-byte sk. Returns 0 on success.
+@_silgen_name("zhtp_client_dilithium5_keypair")
+private func cDilithium5Keypair(
+    _ publicKeyOut: UnsafeMutablePointer<UInt8>?,
+    _ publicKeyLen: Int,
+    _ secretKeyOut: UnsafeMutablePointer<UInt8>?,
+    _ secretKeyLen: Int
+) -> Int32
+
+/// Sign message with raw Dilithium5 secret key. Returns hex sig C string.
+@_silgen_name("zhtp_client_dilithium5_sign")
+private func cDilithium5Sign(
+    _ secretKey: UnsafePointer<UInt8>?,
+    _ secretKeyLen: Int,
+    _ message: UnsafePointer<UInt8>?,
+    _ messageLen: Int
+) -> UnsafeMutablePointer<CChar>?
+
 @_silgen_name("zhtp_client_sign_message")
 private func cSignMessage(_ handle: UnsafeMutableRawPointer, _ message: UnsafeRawPointer, _ messageLen: Int) -> ByteBuffer
 
@@ -877,6 +897,58 @@ public class ZhtpClient {
 
     /// Build signed token create transaction.
     /// `initialSupplyAtoms` is a decimal u128 atoms string.
+
+    /// Generate Dilithium5 keypair for grant second factor (not DID identity).
+    public static func generateGrantKeypair() throws -> (publicKeyHex: String, secretKeyHex: String) {
+        var pk = [UInt8](repeating: 0, count: 2592)
+        var sk = [UInt8](repeating: 0, count: 4864)
+        let rc = pk.withUnsafeMutableBufferPointer { pkBuf in
+            sk.withUnsafeMutableBufferPointer { skBuf in
+                cDilithium5Keypair(
+                    pkBuf.baseAddress,
+                    2592,
+                    skBuf.baseAddress,
+                    4864
+                )
+            }
+        }
+        guard rc == 0 else {
+            throw ClientError.signingError("zhtp_client_dilithium5_keypair failed")
+        }
+        let pkHex = pk.map { String(format: "%02x", $0) }.joined()
+        let skHex = sk.map { String(format: "%02x", $0) }.joined()
+        return (pkHex, skHex)
+    }
+
+    /// Sign UTF-8 message with grant secret key hex.
+    public static func signWithGrantSecretKey(secretKeyHex: String, message: String) throws -> String {
+        var hex = secretKeyHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hex.hasPrefix("0x") || hex.hasPrefix("0X") {
+            hex = String(hex.dropFirst(2))
+        }
+        guard let skData = Data(fromHexString: hex), !skData.isEmpty else {
+            throw ClientError.signingError("invalid grant secretKeyHex")
+        }
+        guard let msgData = message.data(using: .utf8) else {
+            throw ClientError.signingError("message is not valid UTF-8")
+        }
+        let ptr: UnsafeMutablePointer<CChar>? = skData.withUnsafeBytes { skRaw in
+            msgData.withUnsafeBytes { msgRaw in
+                cDilithium5Sign(
+                    skRaw.bindMemory(to: UInt8.self).baseAddress,
+                    skData.count,
+                    msgRaw.bindMemory(to: UInt8.self).baseAddress,
+                    msgData.count
+                )
+            }
+        }
+        guard let hexPtr = ptr else {
+            throw ClientError.signingError("zhtp_client_dilithium5_sign failed")
+        }
+        defer { cStringFree(hexPtr) }
+        return String(cString: hexPtr)
+    }
+
     public static func buildTokenCreate(
         name: String,
         symbol: String,
