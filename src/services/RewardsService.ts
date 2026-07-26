@@ -187,26 +187,35 @@ const conversationsReported = new Set<string>();
 /**
  * Claim the one-time welcome bonus. Fired on identity activation.
  *
- * A just-created identity may not be committed on-chain yet, so the
- * UHP-v2 auth on the rewards endpoint can reject the first attempts —
- * hence the backoff. If every attempt fails the claim is simply left
- * for the next app launch (the bonus is lifetime-idempotent).
+ * Long fire-and-forget: register returns before on-chain finality, so we
+ * retry across ~0s / 15s / 40s wall time in this session (sequential sleeps).
+ * Terminal outcomes leave `welcomeFired` true (no hammering): awarded,
+ * already claimed, underfunded spend delegate. Transient soft fails and
+ * transport/HTTP throws re-arm so the next activation retries. Server is
+ * lifetime-idempotent.
  */
 export async function fireWelcomeClaim(
   did: string | null | undefined,
 ): Promise<void> {
   if (!did || welcomeFired) return;
   welcomeFired = true;
-  const backoffMs = [0, 8_000, 24_000];
+  // Sequential sleeps → claims at ~0s, ~15s, ~40s wall (covers ~1–2 blocks).
+  const backoffMs = [0, 15_000, 25_000];
   for (let attempt = 0; attempt < backoffMs.length; attempt++) {
     if (backoffMs[attempt] > 0) await sleep(backoffMs[attempt]);
     try {
-      await claimReward(did, 'welcome');
-      return;
+      const result = await claimReward(did, 'welcome');
+      // Terminal — leave welcomeFired true.
+      if (result.awarded) return;
+      if (result.reason === 'welcome_already_claimed') return;
+      if (isInsufficientRewardLiquidity(result)) return;
+      // Other awarded:false soft outcomes (e.g. not final yet) → retry / re-arm.
     } catch {
-      // Keep retrying; the last failure falls through and is dropped.
+      // Transport / 503 — keep retrying within this launch.
     }
   }
+  // Re-arm so the next identity activation / app launch retries.
+  welcomeFired = false;
 }
 
 /**
