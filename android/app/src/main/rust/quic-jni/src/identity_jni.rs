@@ -192,7 +192,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityFr
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetDid<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -207,7 +207,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetDeviceId<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -222,7 +222,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetPublicKey<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
@@ -238,7 +238,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetKyberPublicKey<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
@@ -252,7 +252,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetNodeId<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
@@ -280,7 +280,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 /// Get wallet ID = blake3(dilithium_pk || kyber_pk) — 32 bytes
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetWalletId<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
@@ -300,7 +300,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentitySerialize<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -321,7 +321,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentitySe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityToHandshakeJson<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -342,7 +342,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityTo
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetSeedPhrase<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -363,7 +363,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeExportKeystoreBase64<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -388,7 +388,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeExportKeys
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeSignMessage<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     message: JByteArray<'local>,
@@ -420,7 +420,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeSignMessag
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildKyberKeyUpdate<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     timestamp: jlong,
@@ -510,7 +510,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeSignPoUWRe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeSignRegistrationProof<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     timestamp: jlong,
@@ -589,7 +589,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildTokenMint<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     token_id: JByteArray<'local>,
@@ -601,7 +601,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
         return JString::default();
     }
     let identity = unsafe { handle_ref(handle) };
-    let amount: u128 = match parse_amount_atoms(&mut env, &amount_atoms, "buildTokenMint") {
+    let amount: u128 = match parse_amount_atoms(&env, &amount_atoms, "buildTokenMint") {
         Some(v) => v,
         None => return JString::default(),
     };
@@ -627,7 +627,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildTokenTransfer<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     token_id: JByteArray<'local>,
@@ -640,7 +640,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
         return JString::default();
     }
     let identity = unsafe { handle_ref(handle) };
-    let amount: u128 = match parse_amount_atoms(&mut env, &amount_atoms, "buildTokenTransfer") {
+    let amount: u128 = match parse_amount_atoms(&env, &amount_atoms, "buildTokenTransfer") {
         Some(v) => v,
         None => return JString::default(),
     };
@@ -681,7 +681,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
 /// the iOS FFI which takes `(amount_lo, amount_hi)`.
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildSovWalletTransfer<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     from_wallet_id: JByteArray<'local>,
@@ -695,7 +695,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildSovWa
     }
     let identity = unsafe { handle_ref(handle) };
 
-    let amount: u128 = match parse_amount_atoms(&mut env, &amount_atoms, "buildSovWalletTransfer") {
+    let amount: u128 = match parse_amount_atoms(&env, &amount_atoms, "buildSovWalletTransfer") {
         Some(v) => v,
         None => return JString::default(),
     };
@@ -733,7 +733,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildSovWa
 /// the C FFI layer used by iOS.
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildTokenWalletTransfer<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     token_id: JByteArray<'local>,
@@ -748,7 +748,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
     }
     let identity = unsafe { handle_ref(handle) };
     let amount: u128 =
-        match parse_amount_atoms(&mut env, &amount_atoms, "buildTokenWalletTransfer") {
+        match parse_amount_atoms(&env, &amount_atoms, "buildTokenWalletTransfer") {
             Some(v) => v,
             None => return JString::default(),
         };
@@ -787,7 +787,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildTokenBurn<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     token_id: JByteArray<'local>,
@@ -798,7 +798,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
         return JString::default();
     }
     let identity = unsafe { handle_ref(handle) };
-    let amount: u128 = match parse_amount_atoms(&mut env, &amount_atoms, "buildTokenBurn") {
+    let amount: u128 = match parse_amount_atoms(&env, &amount_atoms, "buildTokenBurn") {
         Some(v) => v,
         None => return JString::default(),
     };
@@ -824,7 +824,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildToken
 /// Returns hex-encoded bincode tx string, or an empty string on failure.
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDaoStake<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     sector_dao_key_id: JByteArray<'local>,
@@ -837,7 +837,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDaoSt
         return JString::default();
     }
     let identity = unsafe { handle_ref(handle) };
-    let amount: u128 = match parse_amount_atoms(&mut env, &amount_atoms, "buildDaoStake") {
+    let amount: u128 = match parse_amount_atoms(&env, &amount_atoms, "buildDaoStake") {
         Some(v) => v,
         None => return JString::default(),
     };
@@ -921,7 +921,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDomai
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDomainFeePaymentTx<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     sender_wallet_id: JByteArray<'local>,
@@ -935,7 +935,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDomai
     }
     let identity = unsafe { handle_ref(handle) };
 
-    let amount: u128 = match parse_amount_atoms(&mut env, &amount_atoms, "buildDomainFeePaymentTx") {
+    let amount: u128 = match parse_amount_atoms(&env, &amount_atoms, "buildDomainFeePaymentTx") {
         Some(v) => v,
         None => return JString::default(),
     };
@@ -1026,6 +1026,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDomai
         chain_id as u8
     };
 
+    // 7th arg asset_id_hex (monorepo #2919): None = unbound V2 domain register.
     match zhtp_client::build_domain_register_request_with_fee_payment_and_metadata(
         identity,
         &domain_str,
@@ -1033,6 +1034,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDomai
         Some(fee_tx),
         metadata,
         effective_chain_id,
+        None,
     ) {
         Ok(json) => env.new_string(&json).unwrap_or_default(),
         Err(e) => {
@@ -1120,7 +1122,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeBuildDomai
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetDilithiumSk<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
@@ -1134,7 +1136,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetKyberSk<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
@@ -1150,7 +1152,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Identity_nativeIdentityGetMasterSeed<
     'local,
 >(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
