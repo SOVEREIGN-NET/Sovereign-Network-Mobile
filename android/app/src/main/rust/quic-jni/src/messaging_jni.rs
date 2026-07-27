@@ -40,17 +40,16 @@ fn jstring_to_string(env: &mut JNIEnv, s: &JString) -> Option<String> {
     env.get_string(s).ok().map(|s| s.into())
 }
 
-// convert_byte_array / byte_array_from_slice take &self (jni 0.21) — no mut needed.
-fn jbytes_to_vec(env: &JNIEnv, arr: &JByteArray) -> Option<Vec<u8>> {
+fn jbytes_to_vec(env: &mut JNIEnv, arr: &JByteArray) -> Option<Vec<u8>> {
     env.convert_byte_array(arr).ok()
 }
 
-fn vec_to_jbytes<'local>(env: &JNIEnv<'local>, v: &[u8]) -> JByteArray<'local> {
+fn vec_to_jbytes<'local>(env: &mut JNIEnv<'local>, v: &[u8]) -> JByteArray<'local> {
     env.byte_array_from_slice(v)
         .unwrap_or_else(|_| JByteArray::default())
 }
 
-fn empty_bytes<'local>(env: &JNIEnv<'local>) -> JByteArray<'local> {
+fn empty_bytes<'local>(env: &mut JNIEnv<'local>) -> JByteArray<'local> {
     env.byte_array_from_slice(&[])
         .unwrap_or_else(|_| JByteArray::default())
 }
@@ -138,14 +137,14 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeInitiateS
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeTakeInitCiphertext<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
     let mut cache = INIT_CT_CACHE.lock().unwrap();
     match cache.remove(&handle) {
-        Some(ct) => vec_to_jbytes(&env, &ct),
-        None => empty_bytes(&env),
+        Some(ct) => vec_to_jbytes(&mut env, &ct),
+        None => empty_bytes(&mut env),
     }
 }
 
@@ -185,31 +184,31 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptSes
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeRekeySession<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     remote_kyber_pk: JByteArray<'local>,
 ) -> JByteArray<'local> {
     let session = match unsafe { session_mut(handle) } {
         Some(s) => s,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
-    let pk = match jbytes_to_vec(&env, &remote_kyber_pk) {
+    let pk = match jbytes_to_vec(&mut env, &remote_kyber_pk) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     match rekey_session(session, &pk) {
-        Ok(ct) => vec_to_jbytes(&env, &ct),
+        Ok(ct) => vec_to_jbytes(&mut env, &ct),
         Err(e) => {
             log::error!("[Messaging JNI] rekey failed: {}", e);
-            empty_bytes(&env)
+            empty_bytes(&mut env)
         }
     }
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptRekey(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
     kyber_ciphertext: JByteArray,
@@ -219,11 +218,11 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptRek
         Some(s) => s,
         None => return -1,
     };
-    let ct = match jbytes_to_vec(&env, &kyber_ciphertext) {
+    let ct = match jbytes_to_vec(&mut env, &kyber_ciphertext) {
         Some(b) => b,
         None => return -1,
     };
-    let sk = match jbytes_to_vec(&env, &local_kyber_sk) {
+    let sk = match jbytes_to_vec(&mut env, &local_kyber_sk) {
         Some(b) => b,
         None => return -1,
     };
@@ -253,7 +252,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionFr
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionLocalDid<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -269,7 +268,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionLo
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionRemoteDid<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
@@ -309,13 +308,13 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionEp
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionChainKey<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
     match unsafe { session_ref(handle) } {
-        Some(s) => vec_to_jbytes(&env, &s.chain_key),
-        None => empty_bytes(&env),
+        Some(s) => vec_to_jbytes(&mut env, &s.chain_key),
+        None => empty_bytes(&mut env),
     }
 }
 
@@ -323,17 +322,17 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionCh
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionSerialize<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> JByteArray<'local> {
     let session = match unsafe { session_ref(handle) } {
         Some(s) => s,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     match bincode::serialize(session) {
-        Ok(b) => vec_to_jbytes(&env, &b),
-        Err(_) => empty_bytes(&env),
+        Ok(b) => vec_to_jbytes(&mut env, &b),
+        Err(_) => empty_bytes(&mut env),
     }
 }
 
@@ -341,11 +340,11 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionSe
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSessionDeserialize<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     bytes: JByteArray<'local>,
 ) -> jlong {
-    let buf = match jbytes_to_vec(&env, &bytes) {
+    let buf = match jbytes_to_vec(&mut env, &bytes) {
         Some(b) => b,
         None => return 0,
     };
@@ -383,7 +382,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSealText<
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSealBinary<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
     content_type_tag: jint,
@@ -391,22 +390,22 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSealBinar
 ) -> JByteArray<'local> {
     let session = match unsafe { session_mut(handle) } {
         Some(s) => s,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     let ct = match content_type_from_tag(content_type_tag as u8) {
         Some(c) => c,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
-    let bytes = match jbytes_to_vec(&env, &data) {
+    let bytes = match jbytes_to_vec(&mut env, &data) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     match seal_binary_message(session, ct, bytes) {
         Ok(env_out) => match bincode::serialize(&env_out) {
-            Ok(b) => vec_to_jbytes(&env, &b),
-            Err(_) => empty_bytes(&env),
+            Ok(b) => vec_to_jbytes(&mut env, &b),
+            Err(_) => empty_bytes(&mut env),
         },
-        Err(_) => empty_bytes(&env),
+        Err(_) => empty_bytes(&mut env),
     }
 }
 
@@ -445,70 +444,70 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSealKeyEx
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeOpen<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     envelope_bytes: JByteArray<'local>,
     chain_key: JByteArray<'local>,
 ) -> JByteArray<'local> {
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     let envelope: MessageEnvelope = match bincode::deserialize(&env_bytes) {
         Ok(e) => e,
-        Err(_) => return empty_bytes(&env),
+        Err(_) => return empty_bytes(&mut env),
     };
-    let key_bytes = match jbytes_to_vec(&env, &chain_key) {
+    let key_bytes = match jbytes_to_vec(&mut env, &chain_key) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     if key_bytes.len() != 32 {
-        return empty_bytes(&env);
+        return empty_bytes(&mut env);
     }
     let mut key_arr = [0u8; 32];
     key_arr.copy_from_slice(&key_bytes);
     match open_envelope(&envelope, &key_arr) {
-        Ok(body) => vec_to_jbytes(&env, &body),
-        Err(_) => empty_bytes(&env),
+        Ok(body) => vec_to_jbytes(&mut env, &body),
+        Err(_) => empty_bytes(&mut env),
     }
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeSign<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     envelope_bytes: JByteArray<'local>,
     dilithium_sk: JByteArray<'local>,
 ) -> JByteArray<'local> {
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     let envelope: MessageEnvelope = match bincode::deserialize(&env_bytes) {
         Ok(e) => e,
-        Err(_) => return empty_bytes(&env),
+        Err(_) => return empty_bytes(&mut env),
     };
-    let sk = match jbytes_to_vec(&env, &dilithium_sk) {
+    let sk = match jbytes_to_vec(&mut env, &dilithium_sk) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     match sign_envelope(envelope, &sk) {
         Ok(signed) => match bincode::serialize(&signed) {
-            Ok(b) => vec_to_jbytes(&env, &b),
-            Err(_) => empty_bytes(&env),
+            Ok(b) => vec_to_jbytes(&mut env, &b),
+            Err(_) => empty_bytes(&mut env),
         },
-        Err(_) => empty_bytes(&env),
+        Err(_) => empty_bytes(&mut env),
     }
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeVerify(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
     envelope_bytes: JByteArray,
     dilithium_pk: JByteArray,
 ) -> jint {
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
         None => return -1,
     };
@@ -516,7 +515,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeV
         Ok(e) => e,
         Err(_) => return -1,
     };
-    let pk = match jbytes_to_vec(&env, &dilithium_pk) {
+    let pk = match jbytes_to_vec(&mut env, &dilithium_pk) {
         Some(b) => b,
         None => return -1,
     };
@@ -531,11 +530,11 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeV
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeToHex<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     envelope_bytes: JByteArray<'local>,
 ) -> JString<'local> {
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
         None => return JString::default(),
     };
@@ -565,11 +564,11 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeF
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeToJson<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     envelope_bytes: JByteArray<'local>,
 ) -> JString<'local> {
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
         None => return JString::default(),
     };
@@ -660,7 +659,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSealTextS
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSealBinarySigned<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     session_handle: jlong,
     content_type_tag: jint,
@@ -679,12 +678,12 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeSealBinar
         Some(c) => c,
         None => return empty_jstring(),
     };
-    let bytes = match jbytes_to_vec(&env, &data) {
+    let bytes = match jbytes_to_vec(&mut env, &data) {
         Some(b) => b,
         None => return empty_jstring(),
     };
     match seal_binary_message(session, ct, bytes) {
-        Ok(envelope) => seal_to_hex_jstring(&env, envelope, identity),
+        Ok(envelope) => seal_to_hex_jstring(&mut env, envelope, identity),
         Err(_) => empty_jstring(),
     }
 }
@@ -760,7 +759,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptSes
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptRekeyWithIdentity(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
     session_handle: jlong,
     kyber_ciphertext: JByteArray,
@@ -774,7 +773,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptRek
         Some(i) => i,
         None => return -1,
     };
-    let ct = match jbytes_to_vec(&env, &kyber_ciphertext) {
+    let ct = match jbytes_to_vec(&mut env, &kyber_ciphertext) {
         Some(b) => b,
         None => return -1,
     };
@@ -788,41 +787,41 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptRek
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeOpenVerified<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     envelope_bytes: JByteArray<'local>,
     chain_key: JByteArray<'local>,
     peer_dilithium_pk: JByteArray<'local>,
 ) -> JByteArray<'local> {
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     let envelope: MessageEnvelope = match bincode::deserialize(&env_bytes) {
         Ok(e) => e,
-        Err(_) => return empty_bytes(&env),
+        Err(_) => return empty_bytes(&mut env),
     };
-    let pk = match jbytes_to_vec(&env, &peer_dilithium_pk) {
+    let pk = match jbytes_to_vec(&mut env, &peer_dilithium_pk) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     // Verify first; collapse any non-`true` to a hard reject.
     match verify_envelope(&envelope, &pk) {
         Ok(true) => {}
-        _ => return empty_bytes(&env),
+        _ => return empty_bytes(&mut env),
     }
-    let key_bytes = match jbytes_to_vec(&env, &chain_key) {
+    let key_bytes = match jbytes_to_vec(&mut env, &chain_key) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     if key_bytes.len() != 32 {
-        return empty_bytes(&env);
+        return empty_bytes(&mut env);
     }
     let mut key_arr = [0u8; 32];
     key_arr.copy_from_slice(&key_bytes);
     match open_envelope(&envelope, &key_arr) {
-        Ok(body) => vec_to_jbytes(&env, &body),
-        Err(_) => empty_bytes(&env),
+        Ok(body) => vec_to_jbytes(&mut env, &body),
+        Err(_) => empty_bytes(&mut env),
     }
 }
 
@@ -837,7 +836,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeO
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeOpenVerifiedWithSession<
     'local,
 >(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     session_handle: jlong,
     envelope_bytes: JByteArray<'local>,
@@ -845,28 +844,28 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeEnvelopeO
 ) -> JByteArray<'local> {
     let session = match unsafe { session_mut(session_handle) } {
         Some(s) => s,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     let envelope: MessageEnvelope = match bincode::deserialize(&env_bytes) {
         Ok(e) => e,
-        Err(_) => return empty_bytes(&env),
+        Err(_) => return empty_bytes(&mut env),
     };
-    let pk = match jbytes_to_vec(&env, &peer_dilithium_pk) {
+    let pk = match jbytes_to_vec(&mut env, &peer_dilithium_pk) {
         Some(b) => b,
-        None => return empty_bytes(&env),
+        None => return empty_bytes(&mut env),
     };
     // Verify first; collapse any non-`true` to a hard reject.
     match verify_envelope(&envelope, &pk) {
         Ok(true) => {}
-        _ => return empty_bytes(&env),
+        _ => return empty_bytes(&mut env),
     }
     match open_envelope_with_session(session, &envelope) {
-        Ok(body) => vec_to_jbytes(&env, &body),
-        Err(_) => empty_bytes(&env),
+        Ok(body) => vec_to_jbytes(&mut env, &body),
+        Err(_) => empty_bytes(&mut env),
     }
 }
 
@@ -925,7 +924,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptEnv
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptRekeyEnvelopeWithIdentity(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
     session_handle: jlong,
     envelope_bytes: JByteArray,
@@ -939,7 +938,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_Messaging_nativeAcceptRek
         Some(i) => i,
         None => return -1,
     };
-    let env_bytes = match jbytes_to_vec(&env, &envelope_bytes) {
+    let env_bytes = match jbytes_to_vec(&mut env, &envelope_bytes) {
         Some(b) => b,
         None => return -1,
     };
