@@ -134,7 +134,19 @@ export interface SessionInitResponse {
   dilithium_public_key: string;
 }
 
-export type SendStatus = 'delivered' | 'relayed' | 'queued';
+/**
+ * POST /msg/send status after server peek/ack stack (MSG-CLIENT-001).
+ * - queued  — stored on node; no live inbound subscriber
+ * - pushed  — stored and pushed to a live inbound stream
+ * - delivered / relayed — legacy aliases during rollout (not "peer read")
+ *
+ * None of these mean E2E decrypt or read-by-peer succeeded.
+ */
+export type SendStatus =
+  | 'queued'
+  | 'pushed'
+  | 'delivered'
+  | 'relayed';
 
 export interface SendRequest {
   envelope_hex: string;
@@ -142,16 +154,35 @@ export interface SendRequest {
 
 export interface SendResponse {
   status: SendStatus;
+  /** Blake3(envelope_bytes) hex — present on new servers. */
+  message_id?: string;
+  /** @deprecated Prefer message_id */
   envelope_id?: string;
+  recipient_did?: Did;
+}
+
+/** One deposit-store entry from GET /msg/receive (peek, non-destructive). */
+export interface ReceivedMessage {
+  /** Blake3 of envelope bytes (64 hex). Required for ack on new servers. */
+  message_id?: string;
+  sender_did: Did;
+  envelope_hex: string;
+  deposited_at: number;
 }
 
 export interface ReceiveResponse {
+  status?: string;
   count: number;
-  messages: Array<{
-    sender_did: Did;
-    envelope_hex: string;
-    deposited_at: number;
-  }>;
+  messages: ReceivedMessage[];
+}
+
+export interface AckRequest {
+  message_ids: string[];
+}
+
+export interface AckResponse {
+  status: string;
+  acked: number;
 }
 
 export interface DepositRequest {
@@ -164,6 +195,8 @@ export interface DepositResponse {
   status: string;
   count: number;
   ttl_hours: number;
+  /** Present on new servers (MSG-CLIENT-001). */
+  message_ids?: string[];
 }
 
 export interface PresenceWatchRequest {

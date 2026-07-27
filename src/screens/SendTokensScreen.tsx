@@ -18,7 +18,7 @@ import { useAddressBook } from '../hooks/useAddressBook';
 import { useTranslation } from '../i18n';
 import { colors, spacing, typography, borderRadius } from '../theme';
 import tokenService from '../services/TokenService';
-import { SovTransferRequest } from '../types/token';
+import { resolveAssetId, SovTransferRequest } from '../types/token';
 import { humanToAtomic, atomsToNumber } from '../utils/tokenUnits';
 import { WELFARE_DAOS } from '../constants';
 
@@ -111,7 +111,8 @@ const SendTokensScreen = ({ navigation, route }: any) => {
 
   const shortenWalletId = (walletId: string) =>
     `${walletId.substring(0, 12)}...${walletId.substring(walletId.length - 8)}`;
-  // No hardcoded SOV token ID — resolved dynamically from /api/v1/token/balances
+  // No hardcoded SOV token ID — resolved dynamically from portfolio balances
+  // (GET /api/v1/assets/balances/{address}, dual-write asset_id/token_id)
 
   const isHex = (value: string) => /^[0-9a-fA-F]+$/.test(value);
   const normalizeRecipient = (value: string) => {
@@ -199,9 +200,11 @@ const SendTokensScreen = ({ navigation, route }: any) => {
 
           allBalances.forEach(token => {
             const symbol = String(token.symbol || '').toUpperCase();
+            // SA-8: prefer asset_id, fall back to token_id (dual-write).
+            const assetId = resolveAssetId(token);
 
             // Welfare DAO tokens are staking yield, not transferable — hide.
-            if (token.token_id && WELFARE_TOKEN_IDS.has(token.token_id)) {
+            if (assetId && WELFARE_TOKEN_IDS.has(assetId)) {
               return;
             }
 
@@ -210,7 +213,15 @@ const SendTokensScreen = ({ navigation, route }: any) => {
             if (token.decimals == null || !Number.isFinite(token.decimals)) {
               console.warn(
                 '[SendTokensScreen] Skipping token with missing decimals:',
-                token.token_id,
+                assetId,
+                token.symbol,
+              );
+              return;
+            }
+
+            if (!assetId) {
+              console.warn(
+                '[SendTokensScreen] Skipping balance row with no asset_id/token_id:',
                 token.symbol,
               );
               return;
@@ -220,28 +231,28 @@ const SendTokensScreen = ({ navigation, route }: any) => {
             const rawAtoms = String(token.balance ?? '0');
             const humanReadableBalance = atomsToNumber(rawAtoms, decimals);
 
-            // If this is SOV, merge token_id into the existing wallet entry
+            // If this is SOV, merge id into the existing wallet entry
             if (symbol === 'SOV' && sovEntry) {
-              sovEntry.token_id = token.token_id;
+              sovEntry.token_id = assetId;
               sovEntry.decimals = decimals;
               console.log(
-                '[SendTokensScreen] SOV token_id resolved from balances:',
-                token.token_id,
+                '[SendTokensScreen] SOV asset_id resolved from balances:',
+                assetId,
               );
-              tokenMap.set(token.token_id, sovEntry);
+              tokenMap.set(assetId, sovEntry);
               return;
             }
 
             const sendableToken: SendableToken = {
-              id: token.token_id,
+              id: assetId,
               symbol: token.symbol || 'Token',
               name: token.name || 'Unknown',
               balance: humanReadableBalance,
               type: 'custom',
-              token_id: token.token_id,
+              token_id: assetId,
               decimals,
             };
-            tokenMap.set(token.token_id, sendableToken);
+            tokenMap.set(assetId, sendableToken);
             tokens.push(sendableToken);
           });
 
@@ -256,13 +267,14 @@ const SendTokensScreen = ({ navigation, route }: any) => {
                 String(sovFromBalances.balance ?? '0'),
                 decimals,
               );
+              const sovId = resolveAssetId(sovFromBalances);
               tokens.unshift({
                 id: 'SOV',
                 symbol: 'SOV',
                 name: sovFromBalances.name || 'Sovereign',
                 balance,
                 type: 'sov',
-                token_id: sovFromBalances.token_id,
+                token_id: sovId || undefined,
                 decimals,
               });
             }
@@ -329,16 +341,17 @@ const SendTokensScreen = ({ navigation, route }: any) => {
         );
       }
 
-      // 4. Merge in every token the chain knows about (registry), with
+      // 4. Merge in every asset the chain knows about (registry), with
       //    balance 0 if the user doesn't hold any. This guarantees CBE and
       //    any future tokens show up as sendable even before the user
-      //    receives them. Registry comes from GET /api/v1/token/list.
+      //    receives them. Registry comes from GET /api/v1/assets.
       try {
         const registry = await getTokenRegistry();
         for (const item of registry) {
+          const assetId = resolveAssetId(item);
           // Welfare tokens are staking yield — never expose in Send picker.
-          if (WELFARE_TOKEN_IDS.has(item.token_id)) continue;
-          if (tokenMap.has(item.token_id)) continue;
+          if (assetId && WELFARE_TOKEN_IDS.has(assetId)) continue;
+          if (!assetId || tokenMap.has(assetId)) continue;
           const symbol = (item.symbol || '').toUpperCase();
           // SOV is always rendered from the wallet-list aggregate, not the
           // registry row. Skip here to avoid a duplicate zero-balance SOV.
@@ -346,21 +359,21 @@ const SendTokensScreen = ({ navigation, route }: any) => {
           if (item.decimals == null || !Number.isFinite(item.decimals)) {
             console.warn(
               '[SendTokensScreen] Registry token missing decimals, skipping:',
-              item.token_id,
+              assetId,
               item.symbol,
             );
             continue;
           }
           const sendableToken: SendableToken = {
-            id: item.token_id,
+            id: assetId,
             symbol: item.symbol || 'Token',
             name: item.name || 'Unknown',
             balance: 0,
             type: 'custom',
-            token_id: item.token_id,
+            token_id: assetId,
             decimals: item.decimals,
           };
-          tokenMap.set(item.token_id, sendableToken);
+          tokenMap.set(assetId, sendableToken);
           tokens.push(sendableToken);
         }
       } catch (registryError) {

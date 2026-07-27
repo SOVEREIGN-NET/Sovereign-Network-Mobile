@@ -84,8 +84,8 @@ export const QUIC_PORT: number = Number.isFinite(
 )
   ? Number((generatedConfig as { QUIC_PORT?: unknown }).QUIC_PORT)
   : 9334;
-// Token IDs are resolved at runtime from the chain registry
-// (GET /api/v1/token/list). Do NOT hardcode token IDs here — see
+// Asset IDs are resolved at runtime from the chain registry
+// (GET /api/v1/assets). Do NOT hardcode IDs here — see
 // src/hooks/useTokenRegistry.ts.
 export const CHAIN_ID: number = Number.isFinite(
   Number(generatedConfig.CHAIN_ID),

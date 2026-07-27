@@ -67,6 +67,10 @@ extern "C" {
     fn zhtp_quic_session_inbound_close(stream: *mut std::ffi::c_void);
     fn zhtp_quic_session_close(session: *mut std::ffi::c_void);
 
+    /// Process-global last open/rpc error (`stage=…: message`). Free with free.
+    fn zhtp_quic_session_last_error() -> *mut c_char;
+    fn zhtp_quic_session_last_error_free(s: *mut c_char);
+
     fn zhtp_client_identity_deserialize(json: *const c_char) -> *mut std::ffi::c_void;
     fn zhtp_client_identity_free(handle: *mut std::ffi::c_void);
 }
@@ -93,6 +97,21 @@ fn empty_byte_array<'l>(env: &mut JNIEnv<'l>) -> JByteArray<'l> {
 
 // ── nativeSessionOpen ───────────────────────────────────────────────
 
+/// Read lib-client last session error (stage=…: message) for diagnostics.
+fn take_session_last_error() -> Option<String> {
+    unsafe {
+        let p = zhtp_quic_session_last_error();
+        if p.is_null() {
+            return None;
+        }
+        let s = std::ffi::CStr::from_ptr(p)
+            .to_string_lossy()
+            .into_owned();
+        zhtp_quic_session_last_error_free(p);
+        Some(s)
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeSessionOpen<'l>(
     mut env: JNIEnv<'l>,
@@ -101,10 +120,19 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeSession
     port: jint,
     alpn: jint,
     identity_handle: jlong,
+    sni: JString<'l>,
 ) -> jlong {
     let host_c = match jstring_to_cstring(&mut env, &host) {
         Some(s) => s,
         None => return 0,
+    };
+
+    // SNI: empty / missing → null (lib-client may fall back to host).
+    // Critical when dialing by IP against a hostname-bound cert.
+    let sni_owned = jstring_to_cstring(&mut env, &sni);
+    let sni_ptr: *const c_char = match sni_owned.as_ref() {
+        Some(c) if !c.as_bytes().is_empty() => c.as_ptr(),
+        _ => ptr::null(),
     };
 
     // Wrap the Android-side Identity into a lib-client IdentityHandle
@@ -137,7 +165,7 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeSession
         zhtp_quic_session_open(
             host_c.as_ptr(),
             port as u16,
-            ptr::null(),
+            sni_ptr,
             ptr::null(),
             alpn as u8,
             temp_handle as *const _,
@@ -148,7 +176,28 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeSession
         unsafe { zhtp_client_identity_free(temp_handle) };
     }
 
+    if session.is_null() {
+        if let Some(err) = take_session_last_error() {
+            log::error!("[quic-session] open failed: {}", err);
+        }
+    }
+
     session as jlong
+}
+
+/// Expose last session-open error to Kotlin for JS reject messages.
+#[no_mangle]
+pub extern "system" fn Java_com_sovereignnetworkmobile_QuicSession_nativeSessionLastError<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+) -> jni::sys::jstring {
+    match take_session_last_error() {
+        Some(s) => env
+            .new_string(s)
+            .map(|j| j.into_raw())
+            .unwrap_or(ptr::null_mut()),
+        None => ptr::null_mut(),
+    }
 }
 
 #[no_mangle]

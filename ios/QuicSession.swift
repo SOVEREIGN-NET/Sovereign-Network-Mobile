@@ -69,6 +69,12 @@ private func cQuicSessionInboundClose(_ stream: UnsafeMutableRawPointer)
 @_silgen_name("zhtp_quic_session_close")
 private func cQuicSessionClose(_ session: UnsafeMutableRawPointer)
 
+@_silgen_name("zhtp_quic_session_last_error")
+private func cQuicSessionLastError() -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("zhtp_quic_session_last_error_free")
+private func cQuicSessionLastErrorFree(_ s: UnsafeMutablePointer<CChar>?)
+
 // MARK: - Swift wrappers
 
 public enum QuicAlpn: UInt8 {
@@ -81,12 +87,32 @@ public struct QuicRpcResult {
     public let body: Data
 }
 
-public enum QuicSessionError: Error {
-    case openFailed
+public enum QuicSessionError: Error, LocalizedError {
+    case openFailed(String)
     case rpcFailed
     case streamOpenFailed
     case streamClosed
     case streamError
+
+    public var errorDescription: String? {
+        switch self {
+        case .openFailed(let detail): return detail
+        case .rpcFailed: return "rpcFailed"
+        case .streamOpenFailed: return "streamOpenFailed"
+        case .streamClosed: return "streamClosed"
+        case .streamError: return "streamError"
+        }
+    }
+}
+
+/// Read process-global last session error from lib-client (MSG-NODE-001).
+private func takeSessionLastError() -> String {
+    guard let p = cQuicSessionLastError() else {
+        return "openFailed (no last_error)"
+    }
+    let s = String(cString: p)
+    cQuicSessionLastErrorFree(p)
+    return s
 }
 
 /// Owning wrapper for a `*mut QuicSessionHandle`. Free on deinit.
@@ -123,7 +149,9 @@ public final class QuicSession {
             }
         }
 
-        guard let opened else { throw QuicSessionError.openFailed }
+        guard let opened else {
+            throw QuicSessionError.openFailed(takeSessionLastError())
+        }
         self.handle = opened
     }
 

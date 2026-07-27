@@ -7,6 +7,7 @@ import { quicRequest } from './quic';
 import { nativeIdentityProvisioning } from './NativeIdentityProvisioning';
 import tokenService from './TokenService';
 import { resolveTokenBySymbol } from '../hooks/useTokenRegistry';
+import { resolveAssetId } from '../types/token';
 import { maskIdentifier } from '../utils/maskIdentifier';
 import type {
   DomainRegisterRequest,
@@ -94,12 +95,13 @@ class DomainService {
 
     // 1. Resolve SOV token id from the registry — never hardcode (see useTokenRegistry).
     const sovToken = await resolveTokenBySymbol('SOV');
-    if (!sovToken?.token_id) {
+    const sovId = sovToken ? resolveAssetId(sovToken) : '';
+    if (!sovId) {
       throw new Error('SOV token not found in registry — cannot build domain fee tx');
     }
 
     // 2. Fetch the wallet's SOV nonce (same endpoint TokenService uses for transfers).
-    const nonce = await tokenService.getTokenNonce(sovToken.token_id, primaryWalletIdHex);
+    const nonce = await tokenService.getTokenNonce(sovId, primaryWalletIdHex);
 
     // 3. Sign the 100 SOV fee payment. Treasury id omitted → lib-client uses
     //    the deterministic blake3("SOV_DAO_TREASURY_V1") constant; no extra

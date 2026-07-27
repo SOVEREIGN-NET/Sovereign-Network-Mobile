@@ -165,9 +165,10 @@ const MessagesScreen: React.FC<Props> = ({ navigation }) => {
     setRefreshing(false);
   }, [fetchInbound]);
 
-  // Polling is owned by AuthContext (always-on, identity-driven). We
-  // keep the pull-to-refresh + the store subscription so the list
-  // reacts to incoming envelopes the moment ingest appends them.
+  // Real-time delivery: MessagingService push (`/msg/inbound`) with
+  // automatic `/msg/receive` poll fallback when the persistent session
+  // cannot open. Pull-to-refresh still forces one deposit drain; the
+  // store subscription refreshes the list as soon as ingest appends.
 
   const filtered = query
     ? conversations.filter(c => {

@@ -20,6 +20,8 @@
  */
 
 import {
+  type AckRequest,
+  type AckResponse,
   type DepositRequest,
   type DepositResponse,
   type Did,
@@ -28,6 +30,7 @@ import {
   MessageContentType,
   type PresenceWatchRequest,
   type PresenceWatchResponse,
+  type ReceivedMessage,
   type ReceiveResponse,
   type SendRequest,
   type SendResponse,
@@ -35,17 +38,24 @@ import {
   type SessionInitRequest,
   type SessionInitResponse,
 } from '../types/messaging';
+import { blake3 } from '@noble/hashes/blake3';
+import { bytesToHex as nobleBytesToHex } from '@noble/hashes/utils';
 import { quicRequest } from './quic';
+import { QuicError } from '../types/api';
 import {
   appendMessage,
+  clearPendingAckIds,
   clearSerializedSession,
   confirmSentMessage,
   deleteConversation as deleteConversationFromStore,
   getContact,
   getMessages,
+  getPendingAckIds,
   getSelfDid,
   getSerializedSession,
   hasLiveSelfDid,
+  hasSeenMessageId,
+  markMessageIdsSeen,
   markRead,
   removeMessage,
   replaceMessage,
@@ -65,7 +75,10 @@ import {
   isNativeQuicSessionAvailable,
   NativeQuicSession,
 } from './NativeQuicSession';
-import { getSession as getQuicSession } from './QuicSessionManager';
+import {
+  dropSession as dropQuicSession,
+  getSession as getQuicSession,
+} from './QuicSessionManager';
 import { fetchIdentityRecord } from './RealAuthService';
 
 const API_BASE = '/api/v1/msg';
@@ -353,7 +366,24 @@ export async function sendEnvelope(
   return postJson(`${API_BASE}/send`, req);
 }
 
-/** GET /api/v1/msg/receive — poll for pending envelopes. */
+/**
+ * Map wire send status to local UI status (MSG-CLIENT-001).
+ * `queued` / `pushed` / legacy `delivered` all mean "node accepted" —
+ * not "peer read" or "E2E decrypt ok". Surface as `sent`.
+ */
+function mapSendWireStatus(status: string | undefined): LocalMessage['status'] {
+  switch (status) {
+    case 'queued':
+    case 'pushed':
+    case 'delivered': // legacy alias during rollout
+    case 'relayed':
+      return 'sent';
+    default:
+      return 'sent';
+  }
+}
+
+/** GET /api/v1/msg/receive — peek pending envelopes (non-destructive after R1). */
 export async function receivePending(): Promise<ReceiveResponse> {
   const r = await quicRequest<ReceiveResponse>(`${API_BASE}/receive`, {
     method: 'GET',
@@ -365,17 +395,111 @@ export async function receivePending(): Promise<ReceiveResponse> {
     console.log(
       '[msg] /receive parsed: self_did=' + getSelfDid() +
         ' count=' + r.count +
-        ' shape={status,count,messages[*].{sender_did,envelope_hex,deposited_at}}',
+        ' shape={status,count,messages[*].{message_id,sender_did,envelope_hex,deposited_at}}',
     );
     for (const m of r.messages ?? []) {
       console.log(
-        '[msg] /receive entry: sender=' + m.sender_did +
+        '[msg] /receive entry: message_id=' + (m.message_id ?? '(none)') +
+          ' sender=' + m.sender_did +
           ' envelope_hex_len=' + (m.envelope_hex?.length ?? 0) +
           ' deposited_at=' + m.deposited_at,
       );
     }
   }
   return r;
+}
+
+/**
+ * POST /api/v1/msg/ack — remove peeked deposits after durable local handle.
+ * Idempotent; 404 → old server without ack (soft-skip).
+ */
+export async function ackMessages(messageIds: string[]): Promise<AckResponse | null> {
+  const ids = messageIds.filter(id => typeof id === 'string' && id.length > 0);
+  if (ids.length === 0) return { status: 'success', acked: 0 };
+  try {
+    const req: AckRequest = { message_ids: ids };
+    const r = await postJson<AckRequest, AckResponse>(`${API_BASE}/ack`, req);
+    clearPendingAckIds(ids);
+    console.log(
+      '[msg] /ack ok: requested=' + ids.length + ' acked=' + (r.acked ?? '?'),
+    );
+    return r;
+  } catch (e) {
+    if (e instanceof QuicError && e.status === 404) {
+      // Old node — no ack endpoint. Clear pending so we don't retry forever.
+      console.log('[msg] /ack 404 — node has no ack API (pre-R1); skipping');
+      clearPendingAckIds(ids);
+      return null;
+    }
+    console.warn('[msg] /ack failed (will retry):', e);
+    throw e;
+  }
+}
+
+/** Flush any pending acks (after process, or on next poll). Best-effort. */
+export async function flushPendingAcks(): Promise<void> {
+  const ids = getPendingAckIds();
+  if (ids.length === 0) return;
+  try {
+    await ackMessages(ids);
+  } catch {
+    /* keep pending for next attempt */
+  }
+}
+
+// ─── MSG-CLIENT-001 message_id helpers ────────────────────────────────
+
+/** Blake3(envelope_bytes) as 64 lowercase hex — matches server message_id. */
+export function messageIdFromEnvelopeBytes(bytes: Uint8Array): string {
+  return nobleBytesToHex(blake3(bytes));
+}
+
+export function messageIdFromEnvelopeHex(envelopeHex: string): string {
+  const hex = envelopeHex.startsWith('0x') ? envelopeHex.slice(2) : envelopeHex;
+  if (!/^[0-9a-fA-F]*$/.test(hex) || hex.length % 2 !== 0) {
+    throw new Error('messageIdFromEnvelopeHex: invalid hex');
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return messageIdFromEnvelopeBytes(bytes);
+}
+
+function messageIdFromFrameB64(frameB64: string): string {
+  const g = globalThis as unknown as {
+    atob?: (s: string) => string;
+    Buffer?: { from: (s: string, e: string) => Uint8Array };
+  };
+  let bytes: Uint8Array;
+  if (typeof g.atob === 'function') {
+    const raw = g.atob(frameB64);
+    bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  } else if (g.Buffer) {
+    bytes = g.Buffer.from(frameB64, 'base64');
+  } else {
+    throw new Error('messageIdFromFrameB64: no base64 decoder');
+  }
+  return messageIdFromEnvelopeBytes(bytes);
+}
+
+/**
+ * Resolve message_id for a receive entry: prefer server field, else
+ * blake3(envelope). Used for dedupe + ack.
+ */
+function resolveMessageId(m: ReceivedMessage): string | null {
+  if (m.message_id && /^[0-9a-fA-F]{64}$/.test(m.message_id)) {
+    return m.message_id.toLowerCase();
+  }
+  if (m.envelope_hex) {
+    try {
+      return messageIdFromEnvelopeHex(m.envelope_hex);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /** POST /api/v1/msg/deposit — drop queued envelopes before going offline. */
@@ -571,21 +695,35 @@ async function getOrInitSendSession(
 /**
  * The actual outbound-session handshake. Never call directly — always
  * go through `getOrInitSendSession`, which coalesces concurrent callers
- * onto a single invocation. Restores a persisted send session if one
- * exists, otherwise runs a fresh first-contact KeyExchange.
+ * onto a single invocation.
+ *
+ * Restores a persisted send session when possible so cold starts keep
+ * the same chain key the peer already holds. Always minting a fresh
+ * KeyExchange on every process start caused a re-handshake cascade:
+ * we ship KX → peer accept(hadPriorInbound) resets *their* send → we
+ * accept and reset ours → one direction dies right after both worked.
+ *
+ * If the peer lost their matching recv (reinstall / missed KX), they
+ * fail decrypt on our next message and `recoverMissingSession` runs on
+ * the decrypt-fail path — that is the only place we force a re-pair.
  */
 async function initSendSession(
   remoteDid: Did,
   recipient: string,
 ): Promise<string> {
-  // Cold-start restore — if we have a persisted send session for this
-  // peer from a previous launch, deserialize it instead of forcing
-  // another KeyExchange round-trip.
+  // Cold-start restore — resume the chain the peer already accepted.
   const restored = await tryRestoreSession(remoteDid, 'send');
-  if (restored) return restored;
+  if (restored) {
+    sendKxShipped.add(remoteDid);
+    // Mark as restored-without-fresh-KX this process so first-contact
+    // handshake can decide whether a reciprocal ship is still needed.
+    // (We treat restore as "KX was shipped in a prior process".)
+    return restored;
+  }
 
-  // First contact — fetch the peer's public keys. A bare DID goes
-  // through the DID->username fallback; a `@handle` resolves directly.
+  // First contact / explicit re-handshake — fetch the peer's public keys.
+  // A bare DID goes through the DID->username fallback; a `@handle`
+  // resolves directly.
   const init = recipient.startsWith('did:zhtp:')
     ? await sessionInitByDid(recipient)
     : await sessionInit(recipient);
@@ -624,9 +762,16 @@ async function initSendSession(
     envelope_id: kxResp.envelope_id,
     recipient_did: init.recipient_did,
   });
+  if (kxResp.status !== 'delivered' && kxResp.status !== 'queued') {
+    console.warn(
+      '[MessagingService] KeyExchange may not have reached peer:',
+      kxResp.status,
+      init.recipient_did,
+    );
+  }
+  sendKxShipped.add(remoteDid);
 
-  // Persist immediately so a cold start before the next send still
-  // resumes the session instead of forcing a fresh KeyExchange.
+  // Persist so a cold start can restore the same chain the peer holds.
   await persistSession(remoteDid, 'send', initResult.sessionId);
 
   return initResult.sessionId;
@@ -641,8 +786,16 @@ async function initSendSession(
  */
 function resetSendSession(did: Did): void {
   sendSessionByDid.delete(did);
+  sendKxShipped.delete(did);
   clearSerializedSession(sessionStoreKey(did, 'send'));
 }
+
+/**
+ * DIDs for which this process has either shipped a fresh KeyExchange
+ * or restored a send session that was paired in a prior process.
+ * Used to avoid redundant re-handshakes in `completeHandshake`.
+ */
+const sendKxShipped = new Set<Did>();
 
 // Last recovery attempt per peer. A desync that the peer never
 // picks up (they were offline) must be retryable, but not on every
@@ -657,23 +810,22 @@ const desyncedDids = new Set<Did>();
 
 /**
  * Self-heal a desynced conversation. An inbound Text we can't decrypt
- * — no inbound session, or one whose ratchet diverged — means our
- * handshake with the peer needs redoing. Re-handshake our outbound
- * session (`resetSendSession` + `getOrInitSendSession` ships a fresh
- * `KeyExchange`). The peer accepts it, refreshes its inbound session,
- * and — because the accept handler detects a re-handshake — ships its
- * own fresh `KeyExchange` back, which refreshes OUR inbound session.
- * Both directions converge.
+ * means the peer's send chain and our recv no longer match. We
+ * re-handshake our *outbound* (`resetSendSession` + fresh KeyExchange)
+ * and mark the peer desynced so when they accept our KX their
+ * `completeHandshake` reciprocates once. That refreshes both directions.
  *
- * Messages already sent under the lost session stay undecryptable.
- * Rate-limited to one attempt per peer per `RECOVERY_COOLDOWN_MS` so
- * the mutual KeyExchange exchange terminates and an offline peer is
- * retried on later inbound traffic without flooding the wire.
+ * Only call this from decrypt-fail / manual reconnect — NOT from every
+ * inbound KeyExchange accept (that caused post-pair desync storms).
+ *
+ * Rate-limited per peer so the mutual exchange terminates.
  */
 async function recoverMissingSession(senderDid: Did): Promise<void> {
   const last = recoveryAttemptAt.get(senderDid) ?? 0;
   if (Date.now() - last < RECOVERY_COOLDOWN_MS) return;
   recoveryAttemptAt.set(senderDid, Date.now());
+  // Ensure the peer will reciprocate when they accept our recovery KX.
+  desyncedDids.add(senderDid);
   try {
     resetSendSession(senderDid);
     await getOrInitSendSession(senderDid, senderDid);
@@ -681,31 +833,49 @@ async function recoverMissingSession(senderDid: Did): Promise<void> {
       '[msg] recovery: re-handshake shipped to ' + senderDid,
     );
   } catch (e) {
-    // Let the cooldown lapse naturally — the next inbound envelope
-    // from this peer retries.
     console.warn('[msg] recovery: failed for ' + senderDid, e);
   }
 }
 
 /**
  * On accepting a peer's `KeyExchange`, make sure they can receive
- * from us too. `hadPriorInbound` distinguishes the two cases:
- *  - First contact (no prior inbound session): ship our outbound
- *    `KeyExchange` once if we don't already have one.
- *  - Re-handshake (peer replaced an existing inbound session): they
- *    desynced, so reciprocate with a full re-handshake — which is
- *    cooldown-gated, so the mutual exchange terminates.
+ * from us too — without re-handshaking a healthy outbound session.
+ *
+ *  - Re-handshake (hadPriorInbound): peer intentionally refreshed
+ *    send→us (recovery / reconnect). Our recv is already replaced by
+ *    `acceptEnvelope`. Reciprocate once via `recoverMissingSession`
+ *    (cooldown-gated) so they get a matching recv for our send.
+ *    Safe because cold start restores send sessions and does **not**
+ *    mint a new KX every launch (that was the cascade: both work →
+ *    restart re-KX → peer resets send → one side desyncs).
+ *  - First contact: create/ship our outbound KX only if we don't
+ *    already have a send session (create ships KX; restore reuses).
  */
 async function completeHandshake(
   peerDid: Did,
   hadPriorInbound: boolean,
 ): Promise<void> {
   if (hadPriorInbound) {
+    // Reciprocal recovery only — cooldown prevents A→B→A storms.
+    console.log(
+      '[msg] handshake: peer re-KX — reciprocal recovery (cooldown-gated) for ' +
+        peerDid.slice(0, 24),
+    );
     void recoverMissingSession(peerDid);
     return;
   }
-  if (sendSessionByDid.has(peerDid)) return;
-  if (await tryRestoreSession(peerDid, 'send')) return;
+
+  // First contact: peer established send→us. They need our KeyExchange
+  // to open our messages.
+  if (sendSessionByDid.has(peerDid) || sendKxShipped.has(peerDid)) {
+    // Already have outbound this process (create or restore). Do not
+    // re-handshake — that invalidates the peer's recv for us.
+    console.log(
+      '[msg] handshake: first-contact; outbound already ready for ' +
+        peerDid.slice(0, 24),
+    );
+    return;
+  }
   try {
     await getOrInitSendSession(peerDid, peerDid);
     console.log(
@@ -724,7 +894,9 @@ async function completeHandshake(
  * desync. Throws on failure so the caller can surface it.
  */
 export async function reconnectSession(did: Did): Promise<void> {
-  recoveryAttemptAt.set(did, Date.now());
+  // Bypass cooldown — user explicitly asked to re-pair.
+  recoveryAttemptAt.delete(did);
+  desyncedDids.add(did);
   resetSendSession(did);
   await getOrInitSendSession(did, did);
   console.log('[msg] reconnect: fresh KeyExchange shipped to ' + did);
@@ -947,14 +1119,19 @@ async function sendTextMessageNative(
   let sendStatus: LocalMessage['status'] = 'sent';
   try {
     const r = await sendEnvelope(wireHex);
+    // Server returns `delivered` both when the peer has a live inbound
+    // subscriber AND when the envelope was only deposited for later
+    // poll — there is no separate `queued` today (see zhtp handler).
+    // envelope_id is also not currently returned by the node.
     console.log('[MessagingService] Text send response:', {
       status: r.status,
-      envelope_id: r.envelope_id,
+      message_id: r.message_id ?? r.envelope_id,
       remote_did: remoteDid,
+      recipient: recipient,
     });
-    sendStatus = r.status === 'delivered' ? 'delivered'
-      : r.status === 'queued' ? 'pending'
-      : 'sent';
+    // MSG-CLIENT-001: queued | pushed | legacy delivered → local "sent"
+    // (not peer-read / E2E-confirmed).
+    sendStatus = mapSendWireStatus(r.status);
   } catch (e) {
     console.warn('[MessagingService] Text send threw:', e);
     // The POST never reached the server (transport blip, no QUIC
@@ -1080,12 +1257,7 @@ export async function resendMessage(
     let nextStatus: LocalMessage['status'];
     try {
       const r = await sendEnvelope(wireHex);
-      nextStatus =
-        r.status === 'delivered'
-          ? 'delivered'
-          : r.status === 'queued'
-            ? 'pending'
-            : 'sent';
+      nextStatus = mapSendWireStatus(r.status);
     } catch (e) {
       console.warn('[MessagingService] resend POST threw:', e);
       updateMessageStatus(did, messageId, 'failed');
@@ -1140,7 +1312,8 @@ async function ensureContactCached(did: Did): Promise<boolean> {
 }
 
 /** Native-backed ingest. Each envelope is decoded + verified +
- *  decrypted entirely in Rust; we only see the plaintext at the end. */
+ *  decrypted entirely in Rust; we only see the plaintext at the end.
+ *  MSG-CLIENT-001: caller has already filtered seen message_ids. */
 async function ingestEnvelopesNative(
   envelopes: ReceiveResponse['messages'],
 ): Promise<void> {
@@ -1149,7 +1322,8 @@ async function ingestEnvelopesNative(
     envelopes.length,
     'envelopes',
     envelopes.map(e => ({
-      sender: e.sender_did.slice(0, 24) + '…',
+      message_id: e.message_id?.slice(0, 16),
+      sender: (e.sender_did || '').slice(0, 24) + '…',
       hex_len: e.envelope_hex.length,
       deposited_at: e.deposited_at,
     })),
@@ -1159,7 +1333,11 @@ async function ingestEnvelopesNative(
   // be opened once the session it rides has been built — so when a
   // batch carries both, the handshake must run first regardless of
   // wire order. `sort` is stable, so Text stays in delivery order.
-  const prepared: Array<{ envelopeB64: string; meta: EnvelopeMetadata }> = [];
+  const prepared: Array<{
+    envelopeB64: string;
+    meta: EnvelopeMetadata;
+    messageId: string | null;
+  }> = [];
   for (const raw of envelopes) {
     let envelopeB64: string;
     try {
@@ -1173,7 +1351,11 @@ async function ingestEnvelopesNative(
     }
     try {
       const meta = await NativeMessaging.envelopeDescribe(envelopeB64);
-      prepared.push({ envelopeB64, meta });
+      prepared.push({
+        envelopeB64,
+        meta,
+        messageId: resolveMessageId(raw),
+      });
     } catch (e) {
       console.warn(
         '[MessagingService] envelope outcome: drop (describe failed)',
@@ -1189,8 +1371,14 @@ async function ingestEnvelopesNative(
       (isHandshake(b.meta.contentType) ? 0 : 1),
   );
 
-  for (const { envelopeB64, meta } of prepared) {
+  /** message_ids successfully handled this batch (for ack). */
+  const handledIds: string[] = [];
+
+  for (const { envelopeB64, meta, messageId } of prepared) {
     const senderShort = meta.senderDid.slice(0, 24) + '…';
+    const noteHandled = () => {
+      if (messageId) handledIds.push(messageId);
+    };
 
     if (meta.contentType === ContentTypeTag.KeyExchange) {
       // Inbound handshake. Hand the whole bincode envelope to the
@@ -1225,6 +1413,7 @@ async function ingestEnvelopesNative(
         );
         // Make sure the peer can receive from us too.
         void completeHandshake(meta.senderDid, hadPriorInbound);
+        noteHandled();
       } catch (e) {
         console.warn(
           '[MessagingService] envelope outcome: KeyExchange reject from',
@@ -1263,6 +1452,7 @@ async function ingestEnvelopesNative(
           '[MessagingService] envelope outcome: KeyRatchet accepted from',
           senderShort,
         );
+        noteHandled();
       } catch (e) {
         console.warn(
           '[MessagingService] envelope outcome: KeyRatchet failed from',
@@ -1330,6 +1520,7 @@ async function ingestEnvelopesNative(
             );
           }
         }
+        noteHandled();
       } catch (e) {
         console.warn(
           '[MessagingService] envelope outcome: ReadReceipt open failed from',
@@ -1347,6 +1538,8 @@ async function ingestEnvelopesNative(
         'from',
         senderShort,
       );
+      // Unknown type still counts as "processed" so we don't re-notify forever.
+      noteHandled();
       continue;
     }
 
@@ -1500,6 +1693,7 @@ async function ingestEnvelopesNative(
       } catch {
         // Malformed receipt payload — silently drop.
       }
+      noteHandled();
       continue;
     }
 
@@ -1512,6 +1706,7 @@ async function ingestEnvelopesNative(
       timestamp: meta.timestamp,
       epoch: meta.epoch,
       sequence: meta.sequence,
+      // Local "got it and stored" — not a peer-side delivery receipt.
       status: 'delivered',
     });
     // Decrypt advances the inbound ratchet — snapshot so the next
@@ -1520,12 +1715,21 @@ async function ingestEnvelopesNative(
     // Send a delivery receipt back so the peer can flip the original
     // message to ✓✓ in their UI. Best-effort, fire-and-forget.
     void shipReadReceipt(meta.senderDid, meta.sequence, meta.epoch);
+    noteHandled();
     // SECURITY: never log decrypted message bodies — not even truncated,
     // not even in dev. This is end-to-end encrypted messaging; the
     // whole point is that the plaintext is only ever held in memory for
     // rendering. Counter, length, and metadata are fine to log; the
     // body itself is not. (An earlier `[msg] rendered text:` line that
     // dumped the first 80 chars was a regression — do not add it back.)
+  }
+
+  // MSG-CLIENT-001: durable local success → mark seen + ack so the node
+  // can drop peeks. Undecryptable / failed opens are left unacked so
+  // re-poll can redeliver after re-pairing.
+  if (handledIds.length > 0) {
+    markMessageIdsSeen(handledIds);
+    void flushPendingAcks();
   }
 }
 
@@ -1553,13 +1757,18 @@ function base64Top8Hex(b64: string): string {
 
 // ─── Inbound push subscription ────────────────────────────────────────
 //
-// Replaces the 5 s `GET /msg/receive` poll. Server pushes envelope
-// frames into a long-lived stream the moment they're routable. Each
-// frame is one bincode-encoded `MessageEnvelope` (the same shape
-// `POST /msg/send` accepts). We hand it back to the existing native
-// ingest path via the hex-wrapped wire shape `ingestEnvelopes`
-// already understands, so all envelope-type handling stays in one
-// place.
+// Preferred path: long-lived `/msg/inbound` over the persistent QUIC
+// session. Server pushes envelope frames the moment they're routable.
+// Each frame is one bincode-encoded `MessageEnvelope`; we hand it to
+// `ingestEnvelopes` via the same hex-wrapped wire shape as `/receive`.
+//
+// Reality check: `NativeQuicSession.openSession` still fails often
+// (`openFailed` / handshake divergence — same bug that forced
+// `quic.ts` to keep `usePersistent = false` for REST). When push
+// cannot open, we MUST keep clients in sync via a deposit-store poll
+// (`GET /msg/receive`, legacy one-shot QUIC). Without that fallback
+// the cap after 3 open failures left the app silent until foreground
+// or pull-to-refresh — the "clients often out of sync" symptom.
 
 let inboundStreamId: string | null = null;
 let inboundUnsubscribe: (() => void) | null = null;
@@ -1585,19 +1794,12 @@ let inboundStopped = false;
 const INBOUND_REOPEN_BASE_MS = 2_000;
 const INBOUND_REOPEN_MAX_MS = 30_000;
 
-// Cap consecutive failures. The persistent session FFI currently has
-// an unresolved server-side handshake-divergence bug — under that
-// regime every reopen attempt fails identically, and the uncapped
-// retry loop produces dozens of `getSession failed: openFailed` lines
-// per session for no benefit. The cap stops the noise after a few
-// attempts and surfaces an "offline" flag the UI can render. Reset
-// on: AppState foreground transition, a frame actually being
-// delivered, OR a new consumer registering — BUT consumer
-// registration honors a quiet-period: navigating BUBL tab in and out
-// of view (re-mounting MessagesScreen / ChatScreen) within
-// `INBOUND_CAP_QUIET_MS` does NOT re-arm the cap. Otherwise every
-// tab switch produced another 3-attempt burst against a known-broken
-// server endpoint.
+// Cap consecutive push-open failures so we don't spam
+// `getSession failed: openFailed`. While capped (or while any open
+// is failing), the deposit poll fallback below keeps the inbox live.
+// Cap resets on: AppState foreground, a push frame delivered, OR a
+// new consumer after `INBOUND_CAP_QUIET_MS` (tab churn must not
+// re-arm the open storm).
 const INBOUND_MAX_CONSECUTIVE_FAILURES = 3;
 const INBOUND_CAP_QUIET_MS = 60_000;
 let inboundConsecutiveFailures = 0;
@@ -1605,9 +1807,64 @@ let inboundSubscriptionOffline = false;
 let inboundCapHitAtMs: number | null = null;
 const inboundOfflineListeners = new Set<() => void>();
 
+// Deposit-store poll fallback — uses working one-shot QUIC REST.
+// Active whenever a messaging consumer is registered AND the push
+// stream is not live. Interval is short enough that chats feel live
+// without the push channel; long enough not to thrash the node.
+const DEPOSIT_POLL_MS = 4_000;
+let depositPollTimer: ReturnType<typeof setInterval> | null = null;
+let depositPollInFlight = false;
+
+async function pollDepositOnce(): Promise<void> {
+  if (inboundStopped || inboundConsumerCount === 0) return;
+  // Push is healthy — leave deposits to the stream.
+  if (inboundStreamId !== null && !inboundSubscriptionOffline) return;
+  if (depositPollInFlight) return;
+  depositPollInFlight = true;
+  try {
+    const r = await receivePending();
+    if (r && typeof r.count === 'number' && r.count > 0) {
+      console.log(
+        '[msg] deposit-poll fallback ingested ' + r.count + ' envelope(s)',
+      );
+      await ingestEnvelopes(r.messages);
+    }
+  } catch (e) {
+    console.warn('[msg] deposit-poll fallback failed:', e);
+  } finally {
+    depositPollInFlight = false;
+  }
+}
+
+/** Start `/msg/receive` polling while push is down. Idempotent. */
+function ensureDepositPollFallback(reason: string): void {
+  if (inboundStopped || inboundConsumerCount === 0) return;
+  if (depositPollTimer) return;
+  console.log(
+    '[msg] starting /msg/receive poll fallback (' + reason + ')',
+  );
+  // Immediate drain so we don't wait a full interval after openFailed.
+  void pollDepositOnce();
+  depositPollTimer = setInterval(() => {
+    void pollDepositOnce();
+  }, DEPOSIT_POLL_MS);
+}
+
+function stopDepositPollFallback(reason?: string): void {
+  if (!depositPollTimer) return;
+  clearInterval(depositPollTimer);
+  depositPollTimer = null;
+  if (reason) {
+    console.log('[msg] stopped /msg/receive poll fallback (' + reason + ')');
+  }
+}
+
 function setInboundSubscriptionOffline(value: boolean): void {
   if (inboundSubscriptionOffline === value) return;
   inboundSubscriptionOffline = value;
+  if (value) {
+    ensureDepositPollFallback('push-offline');
+  }
   for (const cb of inboundOfflineListeners) {
     try {
       cb();
@@ -1654,6 +1911,8 @@ export function registerInboundConsumer(): () => void {
     // re-arm the retry storm against a server we just verified is
     // broken. Only reset and retry once the quiet period has elapsed
     // (or if we've never capped — first mount of the session).
+    // Regardless, keep the deposit poll running so messages still
+    // land while push is capped/offline.
     const sinceCap =
       inboundCapHitAtMs === null
         ? Infinity
@@ -1669,8 +1928,9 @@ export function registerInboundConsumer(): () => void {
           Math.round(sinceCap / 1000) +
           's of ' +
           Math.round(INBOUND_CAP_QUIET_MS / 1000) +
-          's) — staying offline',
+          's) — staying offline, poll fallback active',
       );
+      ensureDepositPollFallback('consumer-while-capped');
     }
   }
   let alreadyUnregistered = false;
@@ -1678,6 +1938,12 @@ export function registerInboundConsumer(): () => void {
     if (alreadyUnregistered) return;
     alreadyUnregistered = true;
     inboundConsumerCount = Math.max(0, inboundConsumerCount - 1);
+    if (inboundConsumerCount === 0) {
+      // No UI listening — stop the poll so we don't burn battery
+      // with no consumer. Push stream is left alone until
+      // stopInboundSubscription (sign-out) tears it down.
+      stopDepositPollFallback('no-consumers');
+    }
   };
 }
 
@@ -1707,16 +1973,18 @@ export function resumeInboundOnForeground(): void {
  */
 function scheduleInboundReopen(): void {
   if (inboundStopped || inboundReopenTimer) return;
+  // Always keep deposits flowing while we retry (or after we cap).
+  ensureDepositPollFallback('push-reopen-pending');
   if (inboundConsecutiveFailures >= INBOUND_MAX_CONSECUTIVE_FAILURES) {
-    // Capped — stop the storm. Foreground transition resets
-    // unconditionally; consumer (re-)registration only resets after
-    // `INBOUND_CAP_QUIET_MS` so rapid BUBL tab in/out doesn't loop.
+    // Capped — stop the open storm. Poll fallback already running.
+    // Foreground transition resets unconditionally; consumer
+    // re-registration only after `INBOUND_CAP_QUIET_MS`.
     if (!inboundSubscriptionOffline) {
       console.warn(
         '[msg] inbound reopen capped after ' +
           inboundConsecutiveFailures +
-          ' consecutive failures — marking subscription offline until ' +
-          'foreground / quiet-period consumer re-mount',
+          ' consecutive failures — marking push offline; ' +
+          'continuing via /msg/receive poll until foreground / quiet-period re-mount',
       );
     }
     inboundCapHitAtMs = Date.now();
@@ -1825,7 +2093,21 @@ export async function startInboundSubscription(
     try {
       sessionId = await getQuicSession();
     } catch (e) {
-      console.warn('[MessagingService] getSession failed:', e);
+      // Expected when persistent push open fails — poll is the backup.
+      // Log once at info with the real reason (native now surfaces
+      // zhtp_quic_session_last_error); don't spam LogBox as a warning.
+      const detail =
+        e instanceof Error ? e.message : String(e);
+      console.log(
+        '[MessagingService] push session open failed — using /msg/receive poll:',
+        detail,
+      );
+      try {
+        dropQuicSession();
+      } catch {
+        /* best-effort */
+      }
+      ensureDepositPollFallback('getSession-failed');
       scheduleInboundReopen();
       return;
     }
@@ -1848,10 +2130,20 @@ export async function startInboundSubscription(
         'code=' + (err.code ?? 'unknown'),
         'message=' + (err.message ?? String(e)),
       );
+      // Session may be live but inbound path broken — still poll.
+      try {
+        dropQuicSession();
+      } catch {
+        /* best-effort */
+      }
+      ensureDepositPollFallback('openInbound-failed');
       scheduleInboundReopen();
       return;
     }
     console.log('[msg] inbound stream opened streamId=' + pendingStreamId);
+    // Push path is up — stop the REST poll so we don't double-ingest.
+    // (ingest is de-duped, but there's no reason to burn the node.)
+    stopDepositPollFallback('push-open');
 
     const unsub = NativeQuicSession.subscribeInbound(pendingStreamId, {
       onFrame: (frameB64: string) => {
@@ -1862,15 +2154,21 @@ export async function startInboundSubscription(
         inboundReopenAttempts = 0;
         inboundConsecutiveFailures = 0;
         inboundCapHitAtMs = null;
+        stopDepositPollFallback('push-frame');
         setInboundSubscriptionOffline(false);
         // Each frame is exactly one MessageEnvelope's bincode bytes.
-        // Wrap in the ReceiveResponse shape `ingestEnvelopes` expects
-        // and let the existing pipeline run unchanged. `sender_did`
-        // is left blank — the ingest path pulls it from the envelope
-        // metadata itself, so this field is informational only.
+        // MSG-CLIENT-001: message_id = hex(blake3(envelope_bytes)).
+        // Dedup + ack live in ingestEnvelopes.
         const hex = bytesToHex(frameB64);
+        let messageId: string | undefined;
+        try {
+          messageId = messageIdFromFrameB64(frameB64);
+        } catch (e) {
+          console.warn('[msg] inbound frame message_id compute failed:', e);
+        }
         void ingestEnvelopes([
           {
+            message_id: messageId,
             sender_did: '',
             envelope_hex: hex,
             deposited_at: Math.floor(Date.now() / 1000),
@@ -1921,6 +2219,7 @@ export function stopInboundSubscription(): void {
   inboundReopenAttempts = 0;
   inboundConsecutiveFailures = 0;
   inboundCapHitAtMs = null;
+  stopDepositPollFallback('stop-inbound');
   setInboundSubscriptionOffline(false);
   if (inboundUnsubscribe) {
     inboundUnsubscribe();
@@ -1990,9 +2289,12 @@ export async function sendTextMessage(
 }
 
 /**
- * Process a batch of inbound envelopes coming back from `receivePending`.
- * Verifies signatures, accepts new sessions, decrypts content envelopes,
- * and appends the resulting `LocalMessage` rows to the store.
+ * Process a batch of inbound envelopes coming back from `receivePending`
+ * or the inbound stream.
+ *
+ * MSG-CLIENT-001: poll/stream is non-destructive. We dedupe by
+ * `message_id` (server field or blake3(envelope)), process once, then
+ * POST /msg/ack so the node can drop the deposit.
  *
  * Async when the native bridge is in play (each envelope round-trips
  * through the native side); sync for the legacy stub fallback. Callers
@@ -2001,17 +2303,42 @@ export async function sendTextMessage(
 export async function ingestEnvelopes(
   envelopes: ReceiveResponse['messages'],
 ): Promise<void> {
-  if (isNativeMessagingAvailable) {
-    await ingestEnvelopesNative(envelopes);
+  if (!envelopes || envelopes.length === 0) {
+    // Still flush any pending acks from a prior batch.
+    void flushPendingAcks();
     return;
   }
-  ingestEnvelopesStub(envelopes);
+
+  // Resolve ids + filter already-seen (re-peek / re-stream).
+  const fresh: ReceivedMessage[] = [];
+  for (const raw of envelopes) {
+    const id = resolveMessageId(raw);
+    if (id && hasSeenMessageId(id)) {
+      // Already processed locally — still re-ack so a lost ack can't
+      // leave the node re-peeking forever.
+      markMessageIdsSeen([id]);
+      continue;
+    }
+    fresh.push(id ? { ...raw, message_id: id } : raw);
+  }
+  if (fresh.length === 0) {
+    void flushPendingAcks();
+    return;
+  }
+
+  if (isNativeMessagingAvailable) {
+    await ingestEnvelopesNative(fresh);
+    return;
+  }
+  ingestEnvelopesStub(fresh);
 }
 
 function ingestEnvelopesStub(
   envelopes: ReceiveResponse['messages'],
 ): void {
+  const handledIds: string[] = [];
   for (const raw of envelopes) {
+    const messageId = resolveMessageId(raw);
     let env: MessageEnvelope;
     try {
       env = cryptoStub.decodeEnvelope(raw.envelope_hex);
@@ -2031,6 +2358,7 @@ function ingestEnvelopesStub(
         '',
       );
       saveSession(session);
+      if (messageId) handledIds.push(messageId);
       continue;
     }
 
@@ -2040,6 +2368,7 @@ function ingestEnvelopesStub(
         session.epoch += 1;
         session.counter = 0;
         saveSession(session);
+        if (messageId) handledIds.push(messageId);
       }
       continue;
     }
@@ -2059,6 +2388,11 @@ function ingestEnvelopesStub(
       sequence: env.sequence,
       status: 'delivered',
     });
+    if (messageId) handledIds.push(messageId);
+  }
+  if (handledIds.length > 0) {
+    markMessageIdsSeen(handledIds);
+    void flushPendingAcks();
   }
 }
 

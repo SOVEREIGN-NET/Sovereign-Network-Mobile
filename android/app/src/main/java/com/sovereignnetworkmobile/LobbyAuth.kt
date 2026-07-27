@@ -2,6 +2,7 @@ package com.sovereignnetworkmobile
 
 import android.util.Log
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Kotlin wrapper over the lib-client Lobby Auth OPAQUE FFI
@@ -10,9 +11,14 @@ import java.nio.ByteBuffer
  *
  * The Rust OPAQUE state pointers cross the JNI boundary as raw `Long`
  * handles — the caller holds one between a `start` call and the
- * matching `finish`/`cancel`. `finish` CONSUMES the handle (the Rust
- * side frees it); `cancel` frees it explicitly. Each handle must be
- * disposed exactly once via exactly one of those two paths.
+ * matching `finish`/`cancel`.
+ *
+ * **Ownership (critical):** `zhtp_opaque_*_finish` always consumes the
+ * handle via `Box::from_raw`, on success *and* on failure. `cancel`
+ * must only free handles that were never finished. We track live handles
+ * in concurrent sets (same idea as iOS `OpaqueLoginStateStore.take`) so
+ * a second cancel / cancel-after-finish is a no-op instead of a
+ * double-free crash in `zhtp_opaque_login_state_free`.
  *
  * The `native*` JNI functions return packed `byte[]`s; this object
  * unpacks them into typed result classes. See `lobby_auth_jni.rs` for
@@ -21,6 +27,12 @@ import java.nio.ByteBuffer
 object LobbyAuth {
 
     private const val TAG = "LobbyAuth"
+
+    /** Outstanding register-state pointers not yet finished/cancelled. */
+    private val liveRegisterHandles = ConcurrentHashMap.newKeySet<Long>()
+
+    /** Outstanding login-state pointers not yet finished/cancelled. */
+    private val liveLoginHandles = ConcurrentHashMap.newKeySet<Long>()
 
     init {
         try {
@@ -81,12 +93,16 @@ object LobbyAuth {
      * Step 1 of registration. Returns the in-flight state handle plus
      * the request blob to POST to the server, or null on FFI failure.
      */
-    fun opaqueRegisterStart(password: String): StartResult? =
-        unpackStart(nativeOpaqueRegisterStart(password))
+    fun opaqueRegisterStart(password: String): StartResult? {
+        val result = unpackStart(nativeOpaqueRegisterStart(password)) ?: return null
+        liveRegisterHandles.add(result.stateHandle)
+        return result
+    }
 
     /**
-     * Step 2 of registration. CONSUMES `stateHandle`. Throws
-     * [OpaqueFinishException] on a non-zero FFI return code.
+     * Step 2 of registration. CONSUMES `stateHandle` (even on error —
+     * Rust frees on entry). Throws [OpaqueFinishException] on a
+     * non-zero FFI return code.
      */
     @Throws(OpaqueFinishException::class)
     fun opaqueRegisterFinish(
@@ -94,6 +110,11 @@ object LobbyAuth {
         password: String,
         serverMsg: ByteArray,
     ): RegisterFinishResult {
+        // Remove from live set first so a concurrent cancel is a no-op.
+        // Rust finish always frees; we must not free again on cancel.
+        if (!liveRegisterHandles.remove(stateHandle)) {
+            throw OpaqueFinishException(-1)
+        }
         val packed = nativeOpaqueRegisterFinish(stateHandle, password, serverMsg)
         val rc = packed[0].toInt()
         if (rc != 0) throw OpaqueFinishException(rc)
@@ -108,8 +129,16 @@ object LobbyAuth {
         return RegisterFinishResult(record, exportKey)
     }
 
-    /** Free a register-state handle without finishing the flow. */
+    /**
+     * Free a register-state handle without finishing the flow.
+     * Idempotent: no-op if the handle was already finished/cancelled.
+     */
     fun opaqueRegisterCancel(stateHandle: Long) {
+        if (stateHandle == 0L) return
+        if (!liveRegisterHandles.remove(stateHandle)) {
+            Log.d(TAG, "opaqueRegisterCancel: handle already released, ignoring")
+            return
+        }
         nativeOpaqueRegisterCancel(stateHandle)
     }
 
@@ -119,13 +148,16 @@ object LobbyAuth {
      * Step 1 of login. Returns the in-flight state handle plus the
      * request blob to POST to the server, or null on FFI failure.
      */
-    fun opaqueLoginStart(password: String): StartResult? =
-        unpackStart(nativeOpaqueLoginStart(password))
+    fun opaqueLoginStart(password: String): StartResult? {
+        val result = unpackStart(nativeOpaqueLoginStart(password)) ?: return null
+        liveLoginHandles.add(result.stateHandle)
+        return result
+    }
 
     /**
-     * Step 2 of login. CONSUMES `stateHandle`. Throws
-     * [OpaqueFinishException] on a non-zero FFI return code — rc -3 is
-     * the "wrong password" signal.
+     * Step 2 of login. CONSUMES `stateHandle` (even on error — Rust
+     * frees on entry). Throws [OpaqueFinishException] on a non-zero
+     * FFI return code — rc -3 is the "wrong password" signal.
      */
     @Throws(OpaqueFinishException::class)
     fun opaqueLoginFinish(
@@ -133,6 +165,11 @@ object LobbyAuth {
         password: String,
         serverMsg: ByteArray,
     ): LoginFinishResult {
+        // Remove from live set first so a concurrent/JS cancel cannot
+        // double-free after finish (wrong password, deserialize, etc.).
+        if (!liveLoginHandles.remove(stateHandle)) {
+            throw OpaqueFinishException(-1)
+        }
         val packed = nativeOpaqueLoginFinish(stateHandle, password, serverMsg)
         val rc = packed[0].toInt()
         if (rc != 0) throw OpaqueFinishException(rc)
@@ -149,8 +186,18 @@ object LobbyAuth {
         return LoginFinishResult(msg3, sessionKey, exportKey)
     }
 
-    /** Free a login-state handle without finishing the flow. */
+    /**
+     * Free a login-state handle without finishing the flow.
+     * Idempotent: no-op if the handle was already finished/cancelled.
+     * Prevents the Android auth crash: finish frees → JS cancel →
+     * zhtp_opaque_login_state_free double-free.
+     */
     fun opaqueLoginCancel(stateHandle: Long) {
+        if (stateHandle == 0L) return
+        if (!liveLoginHandles.remove(stateHandle)) {
+            Log.d(TAG, "opaqueLoginCancel: handle already released, ignoring")
+            return
+        }
         nativeOpaqueLoginCancel(stateHandle)
     }
 

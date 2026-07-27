@@ -274,12 +274,17 @@ export async function opaqueLogin(params: {
       throw serverErr;
     }
 
+    // Finish ALWAYS consumes the native OPAQUE state (lib-client does
+    // Box::from_raw on entry, success or failure). Clear stateId before the
+    // await settles so the outer catch never double-frees via cancel — that
+    // path was crashing Android in zhtp_opaque_login_state_free.
+    const finishStateId = stateId;
+    stateId = null;
     const finished = await NativeLobbyAuth.opaqueLoginFinish(
-      stateId,
+      finishStateId,
       password,
       startRes.msg2_b64,
     );
-    stateId = null;
 
     const loginRes = await postOpaque<LoginFinishResponse>(
       LOGIN_FINISH,
@@ -296,6 +301,8 @@ export async function opaqueLogin(params: {
       createdAt: Date.now(),
     };
   } catch (err) {
+    // Only cancel when start succeeded but finish was never invoked
+    // (e.g. network error on login/start). After finish, the handle is gone.
     if (stateId) {
       await NativeLobbyAuth.opaqueLoginCancel(stateId).catch(() => {});
     }

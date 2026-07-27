@@ -254,7 +254,7 @@ function utf8ToBase64(s: string): string {
 // session carries a monotonic sequence counter and the server's
 // replay protection rejects out-of-order sequences. When a screen
 // fires several authenticated calls at once (the wallet screen
-// fans out wallet/list + token/balances + transactions + token/list
+// fans out wallet/list + assets/balances + transactions + assets list
 // simultaneously), those RPCs race for sequence numbers — the
 // server sees them out of order and resets the streams, surfacing
 // as opaque `rpcFailed` nulls from the FFI.
@@ -333,16 +333,13 @@ async function runWithSessionRecovery(
   // build ships) fall back to the legacy one-shot
   // `NativeQuic.request`.
   //
-  // FORCED OFF 2026-06-10 — the persistent path goes through
-  // `lib-client::zhtp_quic_session_open` → `lib-network::ZhtpClient::connect`,
-  // whose `lib-network::quic_handshake::handshake_as_initiator` produces
-  // a ClientHello that the current server resets mid-handshake (UHP v2
-  // protocol error: "Failed to read length prefix byte 0: connection
-  // lost"). The legacy `NativeQuic.request` path uses quinn-ffi's
-  // hand-rolled `handshake_with_transcript`, which the server accepts —
-  // proven by `[quinn-ffi] response: bytes=N` for `/pouw/rewards/...` and
-  // `/identity/update-kyber-key` etc. in the same build. Re-enable once
-  // the two handshake paths re-converge upstream.
+  // Persistent session FFI (`zhtp_quic_session_open` / lib-client) still
+  // diverges from the server's handshake (length-prefix / ClientHello).
+  // REST stays on legacy one-shot `NativeQuic.request` (quinn-ffi
+  // handshake_with_transcript). iOS now *reuses* that one-shot auth
+  // connection across request bursts (see NativeQuicModule live pool)
+  // so we no longer connect+handshake+close on every /msg/* call.
+  // Re-enable usePersistent only after lib-client handshake parity.
   const usePersistent =
     false && alpn === 'authenticated' && isNativeQuicSessionAvailable;
   const parsed = parseQuicUrl(url);

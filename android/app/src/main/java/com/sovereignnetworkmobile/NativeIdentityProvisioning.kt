@@ -1623,42 +1623,70 @@ class NativeIdentityProvisioning(reactContext: ReactApplicationContext) :
         return nonce
     }
 
+    /**
+     * Resolve SOV asset id from the chain registry.
+     * Prefers GET /api/v1/assets (SA-8); falls back to legacy /api/v1/token/list.
+     * Dual-writes asset_id / token_id — prefer asset_id when present.
+     */
     private fun fetchSovTokenId(): String {
         val host = com.sovereignnetworkmobile.config.GeneratedConfig.NODE_HOST
         val port = com.sovereignnetworkmobile.config.GeneratedConfig.NODE_PORT
-        val url = "quic://$host:$port/api/v1/token/list"
 
-        val result = NativeQuicBridge.request(
-            url = url,
-            method = "GET",
-            headersJson = "{}",
-            body = "",
-            timeoutSecs = 15,
-            insecure = true,
-            alpn = "public",
-        ) ?: throw IllegalStateException("SOV token lookup returned null")
+        // Prefer assets catalog; fall back to legacy token list on older nodes.
+        val paths = listOf("/api/v1/assets", "/api/v1/token/list")
+        var lastError: String? = null
 
-        val status = (result["status"] as? Number)?.toInt() ?: 0
-        val body = result["body"] as? String ?: ""
-        val error = result["error"] as? String
-        if (status != 200) {
-            throw IllegalStateException("SOV token lookup failed status=$status error=${error ?: "unknown"}")
-        }
+        for (path in paths) {
+            val url = "quic://$host:$port$path"
+            val result = NativeQuicBridge.request(
+                url = url,
+                method = "GET",
+                headersJson = "{}",
+                body = "",
+                timeoutSecs = 15,
+                insecure = true,
+                alpn = "public",
+            )
+            if (result == null) {
+                lastError = "null response for $path"
+                continue
+            }
 
-        val json = JSONObject(body)
-        val tokens = json.optJSONArray("tokens")
-            ?: throw IllegalStateException("Token list response missing tokens")
+            val status = (result["status"] as? Number)?.toInt() ?: 0
+            val body = result["body"] as? String ?: ""
+            val error = result["error"] as? String
+            if (status != 200) {
+                lastError = "status=$status error=${error ?: "unknown"} path=$path"
+                continue
+            }
 
-        for (i in 0 until tokens.length()) {
-            val token = tokens.optJSONObject(i) ?: continue
-            val symbol = token.optString("symbol", "")
-            val tokenId = token.optString("token_id", "")
-            if (symbol.equals("SOV", ignoreCase = true) && tokenId.length == 64) {
-                return tokenId.lowercase()
+            try {
+                val json = JSONObject(body)
+                // Assets API: { assets: [...] }; legacy: { tokens: [...] }
+                val items = json.optJSONArray("assets") ?: json.optJSONArray("tokens")
+                if (items == null) {
+                    lastError = "list response missing assets/tokens for $path"
+                    continue
+                }
+
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val symbol = item.optString("symbol", "")
+                    // Prefer asset_id, fall back to token_id (SA-8 dual-write).
+                    val assetId = item.optString("asset_id", "").ifEmpty {
+                        item.optString("token_id", "")
+                    }
+                    if (symbol.equals("SOV", ignoreCase = true) && assetId.length == 64) {
+                        return assetId.lowercase()
+                    }
+                }
+                lastError = "SOV not found in $path"
+            } catch (e: Exception) {
+                lastError = "parse error for $path: ${e.message}"
             }
         }
 
-        throw IllegalStateException("SOV token not found in token list")
+        throw IllegalStateException("SOV token not found in registry: $lastError")
     }
 
     private fun extractNonce(json: JSONObject): Long? {

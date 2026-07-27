@@ -1,0 +1,4 @@
+name: SovereignNetworkMobile
+bees:
+  Start:
+    command: npm start

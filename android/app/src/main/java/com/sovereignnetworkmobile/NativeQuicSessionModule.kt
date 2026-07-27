@@ -54,11 +54,24 @@ class NativeQuicSessionModule(reactContext: ReactApplicationContext) :
             .emit(event, body)
     }
 
+    private fun normalizeDid(did: String): String {
+        val t = did.trim()
+        return if (t.startsWith("did:zhtp:")) t.removePrefix("did:zhtp:") else t
+    }
+
     private fun loadIdentityForDid(did: String): Identity? {
         val ctx = reactApplicationContext
         val currentId = IdentityStore.getCurrentIdentityId(ctx) ?: return null
         val storedDid = IdentityStore.getStoredDid(ctx, currentId) ?: return null
-        if (storedDid != did) return null
+        // Auth / JS may pass either bare hex or did:zhtp:<hex>; IdentityStore
+        // keeps whatever was written at provision time. Compare normalized.
+        if (normalizeDid(storedDid) != normalizeDid(did)) {
+            android.util.Log.w(
+                "NativeQuicSession",
+                "DID mismatch for openSession: bound=$did stored=$storedDid",
+            )
+            return null
+        }
         return IdentityStore.loadIdentity(ctx, currentId)
     }
 
@@ -103,13 +116,22 @@ class NativeQuicSessionModule(reactContext: ReactApplicationContext) :
             )
         }
 
+        val sniArg = sni?.takeIf { it.isNotBlank() }
         rpcPool.execute {
             try {
-                val session = QuicSession.open(resolvedHost, port, alpn, identity)
-                    ?: return@execute promise.reject(
+                android.util.Log.i(
+                    "NativeQuicSession",
+                    "openSession host=$resolvedHost port=$port sni=${sniArg ?: "(none)"} alpn=$alpn",
+                )
+                val session = QuicSession.open(resolvedHost, port, alpn, identity, sniArg)
+                if (session == null) {
+                    val detail = QuicSession.lastError() ?: "null handle (no last_error)"
+                    android.util.Log.e("NativeQuicSession", "open failed: $detail")
+                    return@execute promise.reject(
                         "OPEN_FAILED",
-                        "QuicSession.open returned null",
+                        "QuicSession.open failed: $detail",
                     )
+                }
                 val id = UUID.randomUUID().toString()
                 sessions[id] = session
                 promise.resolve(id)

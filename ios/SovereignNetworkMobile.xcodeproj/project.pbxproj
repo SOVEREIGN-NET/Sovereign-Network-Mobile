@@ -107,9 +107,9 @@
 		30F1A1A12F1A0001 /* ZhtpAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhtpAuth.swift; sourceTree = "<group>"; };
 		30F1A1A22F1A0001 /* ZhtpAuthRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhtpAuthRequest.swift; sourceTree = "<group>"; };
 		30F1A1A32F1A0001 /* UhpHandshake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UhpHandshake.swift; sourceTree = "<group>"; };
-		37E0063D47E5E71CCB492A93 /* Messaging.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Messaging.swift; path = Messaging.swift; sourceTree = "<group>"; };
+		37E0063D47E5E71CCB492A93 /* Messaging.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Messaging.swift; sourceTree = "<group>"; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = SovereignNetworkMobile/AppDelegate.swift; sourceTree = "<group>"; };
-		7B4B0F601B8EB231F11EA2AB /* NativeMessaging.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NativeMessaging.swift; path = NativeMessaging.swift; sourceTree = "<group>"; };
+		7B4B0F601B8EB231F11EA2AB /* NativeMessaging.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeMessaging.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = SovereignNetworkMobile/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		A1001F0012B4D5A500A1F001 /* Web4BlobCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Web4BlobCache.swift; sourceTree = "<group>"; };
 		A1001F0212B4D5A500A1F001 /* Web4ManifestCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Web4ManifestCache.swift; sourceTree = "<group>"; };
@@ -120,15 +120,15 @@
 		A1001F0712B4D5A500A1F001 /* Web4View.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Web4View.swift; sourceTree = "<group>"; };
 		A1001F0912B4D5A500A1F001 /* Web4ViewManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Web4ViewManager.swift; sourceTree = "<group>"; };
 		A1001F0A12B4D5A500A1F001 /* Web4ViewManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Web4ViewManager.m; sourceTree = "<group>"; };
-		A1B2C3D40000000000000002 /* QuicSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuicSession.swift; path = QuicSession.swift; sourceTree = "<group>"; };
-		A1B2C3D40000000000000004 /* NativeQuicSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NativeQuicSession.swift; path = NativeQuicSession.swift; sourceTree = "<group>"; };
-		A1B2C3D40000000000000006 /* NativeQuicSession.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = NativeQuicSession.m; path = NativeQuicSession.m; sourceTree = "<group>"; };
-		A1B2C3D40000000000000008 /* LobbyAuth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LobbyAuth.swift; path = LobbyAuth.swift; sourceTree = "<group>"; };
-		A1B2C3D4000000000000000A /* NativeLobbyAuth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NativeLobbyAuth.swift; path = NativeLobbyAuth.swift; sourceTree = "<group>"; };
-		A1B2C3D4000000000000000C /* NativeLobbyAuth.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = NativeLobbyAuth.m; path = NativeLobbyAuth.m; sourceTree = "<group>"; };
+		A1B2C3D40000000000000002 /* QuicSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuicSession.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000004 /* NativeQuicSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeQuicSession.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000006 /* NativeQuicSession.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = NativeQuicSession.m; sourceTree = "<group>"; };
+		A1B2C3D40000000000000008 /* LobbyAuth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LobbyAuth.swift; sourceTree = "<group>"; };
+		A1B2C3D4000000000000000A /* NativeLobbyAuth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeLobbyAuth.swift; sourceTree = "<group>"; };
+		A1B2C3D4000000000000000C /* NativeLobbyAuth.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = NativeLobbyAuth.m; sourceTree = "<group>"; };
 		A7A2C04642DBBDA9BDFAED92 /* Pods-SovereignNetworkMobile.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-SovereignNetworkMobile.debug.xcconfig"; path = "Target Support Files/Pods-SovereignNetworkMobile/Pods-SovereignNetworkMobile.debug.xcconfig"; sourceTree = "<group>"; };
 		D7A3C60A85BF21F0504F9302 /* Pods-SovereignNetworkMobile.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-SovereignNetworkMobile.release.xcconfig"; path = "Target Support Files/Pods-SovereignNetworkMobile/Pods-SovereignNetworkMobile.release.xcconfig"; sourceTree = "<group>"; };
-		E3D750521401B693A3C5B4CA /* NativeMessaging.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = NativeMessaging.m; path = NativeMessaging.m; sourceTree = "<group>"; };
+		E3D750521401B693A3C5B4CA /* NativeMessaging.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = NativeMessaging.m; sourceTree = "<group>"; };
 		E7A1B0A02F9A1B2C3D4E5F60 /* web4apps */ = {isa = PBXFileReference; lastKnownFileType = folder; name = web4apps; path = SovereignNetworkMobile/web4apps; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -491,7 +491,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = P7QAGNGM38;
+				DEVELOPMENT_TEAM = 7GX9WC4VQY;
 				ENABLE_BITCODE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -620,7 +620,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = P7QAGNGM38;
+				DEVELOPMENT_TEAM = 7GX9WC4VQY;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"${PODS_ROOT}/Headers/Public\"",

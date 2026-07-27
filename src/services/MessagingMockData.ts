@@ -42,6 +42,15 @@ const unreadByDid = new Map<Did, number>();
 /** Serialized native session blobs (base64) keyed by remote DID. */
 const serializedSessionsByDid = new Map<Did, string>();
 
+/**
+ * MSG-CLIENT-001: deposit/inbound message_ids already handled on device.
+ * Cap growth so keychain blobs stay reasonable (oldest dropped first).
+ */
+const MAX_SEEN_MESSAGE_IDS = 5_000;
+const seenMessageIds = new Set<string>();
+/** Processed locally but not yet confirmed acked on the node. */
+const pendingAckIds = new Set<string>();
+
 // ─── Persistence wiring ────────────────────────────────────────────────
 //
 // `saveEnabled` is gated to `false` between `setSelfDid` and the
@@ -61,6 +70,8 @@ function snapshot(): MessagingStateBlob {
     messages: Object.fromEntries(messagesByConversation.entries()),
     unread: Object.fromEntries(unreadByDid.entries()),
     sessions: Object.fromEntries(serializedSessionsByDid.entries()),
+    seenMessageIds: Array.from(seenMessageIds),
+    pendingAckIds: Array.from(pendingAckIds),
   };
 }
 
@@ -79,6 +90,8 @@ function clearAll(): void {
   messagesByConversation.clear();
   unreadByDid.clear();
   serializedSessionsByDid.clear();
+  seenMessageIds.clear();
+  pendingAckIds.clear();
 }
 
 function hydrateFromBlob(blob: MessagingStateBlob): void {
@@ -94,6 +107,16 @@ function hydrateFromBlob(blob: MessagingStateBlob): void {
       if (typeof b64 === 'string' && b64.length > 0) {
         serializedSessionsByDid.set(did, b64);
       }
+    }
+  }
+  if (Array.isArray(blob.seenMessageIds)) {
+    for (const id of blob.seenMessageIds) {
+      if (typeof id === 'string' && id.length > 0) seenMessageIds.add(id);
+    }
+  }
+  if (Array.isArray(blob.pendingAckIds)) {
+    for (const id of blob.pendingAckIds) {
+      if (typeof id === 'string' && id.length > 0) pendingAckIds.add(id);
     }
   }
 }
@@ -313,6 +336,42 @@ export function setSerializedSession(did: Did, blobB64: string): void {
 
 /** Drop the persisted session blob for `did` so the next send
  *  re-handshakes from scratch instead of restoring a stale session. */
+// ─── MSG-CLIENT-001 message_id dedupe / pending ack ───────────────────
+
+export function hasSeenMessageId(messageId: string): boolean {
+  return seenMessageIds.has(messageId);
+}
+
+/** Mark ids as locally handled (durable). Caps set size. */
+export function markMessageIdsSeen(ids: string[]): void {
+  if (ids.length === 0) return;
+  for (const id of ids) {
+    if (!id) continue;
+    seenMessageIds.add(id);
+    pendingAckIds.add(id);
+  }
+  while (seenMessageIds.size > MAX_SEEN_MESSAGE_IDS) {
+    const first = seenMessageIds.values().next().value as string | undefined;
+    if (first === undefined) break;
+    seenMessageIds.delete(first);
+  }
+  notify();
+}
+
+export function getPendingAckIds(): string[] {
+  return Array.from(pendingAckIds);
+}
+
+/** Drop ids from pending-ack after a successful (or no-op) server ack. */
+export function clearPendingAckIds(ids: string[]): void {
+  if (ids.length === 0) return;
+  let changed = false;
+  for (const id of ids) {
+    if (pendingAckIds.delete(id)) changed = true;
+  }
+  if (changed) notify();
+}
+
 export function clearSerializedSession(did: Did): void {
   if (serializedSessionsByDid.delete(did)) {
     notify();

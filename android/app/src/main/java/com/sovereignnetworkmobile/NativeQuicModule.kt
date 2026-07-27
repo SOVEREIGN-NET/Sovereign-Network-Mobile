@@ -59,8 +59,14 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
     private var isInitialized = false
     private val connectionLock = Any()
     private val quinnRequestQueue: MutableMap<String, MutableList<QuinnQueuedRequest>> = mutableMapOf()
+    /** Busy while handshake *or* drain is running for this identity. */
     private val quinnHandshakeInProgress: MutableSet<String> = mutableSetOf()
     private val quinnSessionIdPrefixByIdentity: MutableMap<String, String> = mutableMapOf()
+    /**
+     * Live UHP handles kept open across request bursts (mirrors iOS).
+     * Without this we handshake+close on every /msg/* call.
+     */
+    private val quinnLiveByIdentity: MutableMap<String, Long> = mutableMapOf()
 
     override fun getName() = "NativeQuic"
 
@@ -281,15 +287,21 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
      */
     @ReactMethod
     fun cancelAll(promise: Promise) {
-        // Fail any queued authenticated requests and drop the "handshake in
-        // progress" latches so the very next request triggers a fresh UHP
-        // handshake. Without this, a stuck session keeps recycling itself.
-        val abandoned: List<QuinnQueuedRequest> = synchronized(connectionLock) {
-            val all = quinnRequestQueue.values.flatten()
+        // Fail queued work, drop live UHP handles, clear busy flags.
+        val abandoned: List<QuinnQueuedRequest>
+        val liveHandles: List<Long>
+        synchronized(connectionLock) {
+            abandoned = quinnRequestQueue.values.flatten()
             quinnRequestQueue.clear()
             quinnHandshakeInProgress.clear()
             quinnSessionIdPrefixByIdentity.clear()
-            all
+            liveHandles = quinnLiveByIdentity.values.toList()
+            quinnLiveByIdentity.clear()
+        }
+        liveHandles.forEach { h ->
+            try {
+                NativeQuicBridge.uhpQuicClose(h)
+            } catch (_: Exception) { /* best-effort */ }
         }
         abandoned.forEach { req ->
             try {
@@ -299,7 +311,7 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
 
         try {
             val result = NativeQuicBridge.cancelAll()
-            Log.d(TAG, "[🌐 Web4] Cancelled all requests: $result (abandoned=${abandoned.size})")
+            Log.d(TAG, "[🌐 Web4] Cancelled all requests: $result (abandoned=${abandoned.size}, closedLive=${liveHandles.size})")
             promise.resolve(result)
         } catch (e: Exception) {
             Log.e(TAG, "[🌐 Web4] Error cancelling native requests", e)
@@ -386,6 +398,7 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
         val serverName = if (sni.isEmpty()) host else sni
 
         val oldTarget = "$quinnControlPlaneHost:$quinnControlPlanePort"
+        val liveHandles: List<Long>
         synchronized(connectionLock) {
             quinnControlPlaneHost = host
             quinnControlPlanePort = port
@@ -395,11 +408,18 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
             quinnRequestQueue.clear()
             quinnHandshakeInProgress.clear()
             quinnSessionIdPrefixByIdentity.clear()
+            liveHandles = quinnLiveByIdentity.values.toList()
+            quinnLiveByIdentity.clear()
+        }
+        liveHandles.forEach { h ->
+            try {
+                NativeQuicBridge.uhpQuicClose(h)
+            } catch (_: Exception) { /* best-effort */ }
         }
         val didMasked = if (expectedDid.length > 24) expectedDid.take(24) + "…" else expectedDid
         Log.d(
             TAG,
-            "[🌐 Web4] 🔀 Active validator switched: $oldTarget → $host:$port (sni=$serverName, did=$didMasked)",
+            "[🌐 Web4] 🔀 Active validator switched: $oldTarget → $host:$port (sni=$serverName, did=$didMasked); closedLive=${liveHandles.size}",
         )
 
         val result = WritableNativeMap()
@@ -425,21 +445,38 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
             body = body,
             promise = promise
         )
-        if (!addToQueueAndShouldStart(identityId, request)) return
-        executor.execute { runHandshakeAndDrain(identityId) }
+        val start = addToQueueAndDecideStart(identityId, request)
+        when (start) {
+            StartAction.None -> Unit // already draining/handshaking
+            StartAction.ReuseLive(handle) ->
+                executor.execute { drainQuinnQueue(identityId, handle, keepAlive = true) }
+            StartAction.Handshake ->
+                executor.execute { runHandshakeAndDrain(identityId) }
+        }
     }
 
-    /** Returns true if this caller owns the handshake slot and should start one. */
-    private fun addToQueueAndShouldStart(
+    private sealed class StartAction {
+        object None : StartAction()
+        object Handshake : StartAction()
+        data class ReuseLive(val handle: Long) : StartAction()
+    }
+
+    /** Enqueue and decide whether to handshake, reuse live handle, or wait. */
+    private fun addToQueueAndDecideStart(
         identityId: String,
         request: QuinnQueuedRequest,
-    ): Boolean {
+    ): StartAction {
         synchronized(connectionLock) {
             val queue = quinnRequestQueue.getOrPut(identityId) { mutableListOf() }
             queue.add(request)
-            if (quinnHandshakeInProgress.contains(identityId)) return false
+            if (quinnHandshakeInProgress.contains(identityId)) return StartAction.None
             quinnHandshakeInProgress.add(identityId)
-            return true
+            val live = quinnLiveByIdentity[identityId]
+            return if (live != null && live != 0L) {
+                StartAction.ReuseLive(live)
+            } else {
+                StartAction.Handshake
+            }
         }
     }
 
@@ -505,8 +542,14 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
         }
 
         cacheSessionPrefix(identityId, extractSessionPrefix(handshake))
-        Log.d(TAG, "[🌐 Web4] Handshake ok handle=$handle identity_id=${maskIdentifier(identityId)}")
-        drainQuinnQueue(identityId, handle)
+        synchronized(connectionLock) {
+            quinnLiveByIdentity[identityId] = handle
+        }
+        Log.d(
+            TAG,
+            "[🌐 Web4] Handshake ok handle=$handle identity_id=${maskIdentifier(identityId)} (live reuse enabled)",
+        )
+        drainQuinnQueue(identityId, handle, keepAlive = true)
     }
 
     /** Dispatch to the lib-client 3-leg path when enabled, otherwise the legacy path. */
@@ -566,43 +609,106 @@ class NativeQuicModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    private fun drainQuinnQueue(identityId: String, handle: Long) {
-        val request = synchronized(connectionLock) {
-            val queue = quinnRequestQueue[identityId]
-            if (queue.isNullOrEmpty()) {
-                quinnRequestQueue.remove(identityId)
-                quinnHandshakeInProgress.remove(identityId)
-                null
-            } else {
-                queue.removeAt(0)
+    /**
+     * Drain queued auth requests on [handle].
+     * [keepAlive]: leave handle in [quinnLiveByIdentity] when queue empties
+     * (reuse next burst). On transport failure: drop live, re-handshake remainder.
+     */
+    private fun drainQuinnQueue(identityId: String, handle: Long, keepAlive: Boolean) {
+        while (true) {
+            val request = synchronized(connectionLock) {
+                val queue = quinnRequestQueue[identityId]
+                if (queue.isNullOrEmpty()) {
+                    quinnRequestQueue.remove(identityId)
+                    quinnHandshakeInProgress.remove(identityId)
+                    null
+                } else {
+                    queue.removeAt(0)
+                }
+            }
+
+            if (request == null) {
+                if (!keepAlive) {
+                    synchronized(connectionLock) {
+                        if (quinnLiveByIdentity[identityId] == handle) {
+                            quinnLiveByIdentity.remove(identityId)
+                        }
+                    }
+                    NativeQuicBridge.uhpQuicClose(handle)
+                }
+                // keepAlive: handle stays in quinnLiveByIdentity
+                return
+            }
+
+            val result = try {
+                NativeQuicBridge.uhpQuicAuthenticatedRequest(
+                    handle = handle,
+                    method = request.method,
+                    path = request.parsedUrl.path,
+                    headersJson = request.headersJson,
+                    body = (request.body as String).toByteArray(),
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "[🌐 Web4] Auth RPC threw", e)
+                request.promise.reject("QUIC_ERROR", e.message ?: "auth rpc failed", e)
+                dropLiveAndRehandshake(identityId, handle)
+                return
+            }
+
+            val sessionIdPrefix = synchronized(connectionLock) {
+                quinnSessionIdPrefixByIdentity[identityId]
+            }
+            val transportFailed = result == null ||
+                ((result["error"] as? String) != null &&
+                    ((result["status"] as? Number)?.toInt() ?: 0) == 0)
+
+            if (transportFailed) {
+                val err = result?.get("error") as? String ?: "auth transport failed"
+                request.promise.reject("QUIC_ERROR", err, null)
+                dropLiveAndRehandshake(identityId, handle)
+                return
+            }
+
+            handleStringResponse(result, request.promise, sessionIdPrefix)
+            // continue loop for next queued request
+        }
+    }
+
+    /** Close live handle and kick a fresh handshake if work remains. */
+    private fun dropLiveAndRehandshake(identityId: String, handle: Long) {
+        val shouldKick: Boolean
+        synchronized(connectionLock) {
+            if (quinnLiveByIdentity[identityId] == handle) {
+                quinnLiveByIdentity.remove(identityId)
+            }
+            quinnHandshakeInProgress.remove(identityId)
+            shouldKick = !(quinnRequestQueue[identityId].isNullOrEmpty()) &&
+                !quinnHandshakeInProgress.contains(identityId)
+            if (shouldKick) {
+                quinnHandshakeInProgress.add(identityId)
             }
         }
-
-        if (request == null) {
+        try {
             NativeQuicBridge.uhpQuicClose(handle)
-            return
+        } catch (_: Exception) { /* best-effort */ }
+        if (shouldKick) {
+            Log.d(TAG, "[🌐 Web4] Auth RPC failed; re-handshaking remaining queue for ${maskIdentifier(identityId)}")
+            executor.execute { runHandshakeAndDrain(identityId) }
         }
-
-        val result = NativeQuicBridge.uhpQuicAuthenticatedRequest(
-            handle = handle,
-            method = request.method,
-            path = request.parsedUrl.path,
-            headersJson = request.headersJson,
-            body = (request.body as String).toByteArray()
-        )
-        val sessionIdPrefix = synchronized(connectionLock) {
-            quinnSessionIdPrefixByIdentity[identityId]
-        }
-        handleStringResponse(result, request.promise, sessionIdPrefix)
-
-        drainQuinnQueue(identityId, handle)
     }
 
     private fun failQuinnQueue(identityId: String, error: String) {
-        val queued = synchronized(connectionLock) {
-            val queue = quinnRequestQueue.remove(identityId) ?: mutableListOf()
+        val queued: List<QuinnQueuedRequest>
+        val live: Long?
+        synchronized(connectionLock) {
+            queued = (quinnRequestQueue.remove(identityId) ?: mutableListOf()).toList()
             quinnHandshakeInProgress.remove(identityId)
-            queue.toList()
+            live = quinnLiveByIdentity.remove(identityId)
+        }
+        if (live != null && live != 0L) {
+            try {
+                NativeQuicBridge.uhpQuicClose(live)
+            } catch (_: Exception) { /* best-effort */ }
         }
         queued.forEach { req ->
             req.promise.reject("QUIC_ERROR", error, null)

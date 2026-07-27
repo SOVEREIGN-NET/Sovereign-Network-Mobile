@@ -34,6 +34,14 @@ export interface MessagingStateBlob {
    * re-handshaking.
    */
   sessions: Record<Did, string>;
+  /**
+   * MSG-CLIENT-001: deposit/inbound message_ids already processed
+   * locally (and preferably acked). Poll/stream may re-deliver until
+   * ack; this set prevents re-decrypt / re-notify.
+   */
+  seenMessageIds?: string[];
+  /** message_ids processed locally but ack not confirmed yet. */
+  pendingAckIds?: string[];
 }
 
 /**

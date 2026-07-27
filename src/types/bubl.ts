@@ -19,12 +19,12 @@ export const BUBL_SYMBOL = 'BUBL';
  * BUBL token id on chain. 32-byte hex, no `0x` prefix — hard-coded in
  * the server at `zhtp/src/api/handlers/rewards/mod.rs:67`.
  *
- * The wallet renders a member's BUBL holdings via the existing token
- * endpoints, addressing the user by the bare 64-hex of their
+ * The wallet renders a member's BUBL holdings via the assets discovery
+ * endpoints (SA-8), addressing the user by the bare 64-hex of their
  * `did:zhtp:<64hex>` (`normalizeIdentityId` already does that strip):
- *   GET /api/v1/token/{BUBL_TOKEN_ID}             — metadata
- *   GET /api/v1/token/{BUBL_TOKEN_ID}/balance/{x} — user's BUBL balance
- *   GET /api/v1/token/balances/{x}                — every token they hold
+ *   GET /api/v1/assets/{BUBL_TOKEN_ID}              — metadata
+ *   GET /api/v1/assets/{BUBL_TOKEN_ID}/balances/{x} — user's BUBL balance
+ *   GET /api/v1/assets/balances/{x}                 — portfolio (bulk)
  */
 export const BUBL_TOKEN_ID =
   'f5aff42a31e17656ecab4b01cc2aea15025d813a3109c98b8f1a55378802f82d';

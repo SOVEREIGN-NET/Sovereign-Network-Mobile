@@ -1,6 +1,14 @@
 /**
- * Token Service
- * Direct QUIC-based token operations (create, mint, transfer, etc.)
+ * Token / Asset Service
+ *
+ * Discovery & portfolio reads (SA-8) prefer `/api/v1/assets/*`, with fallback
+ * to legacy `/api/v1/token/*` for nodes that have not rolled the assets bulk
+ * routes yet. Mutations (mint / transfer / nonce / burn / create) stay on
+ * `/api/v1/token/*` until their own migration (create → assets/launch needs
+ * a native AssetLaunch signer — not available yet).
+ *
+ * Balance and list items dual-write `token_id` + `asset_id`; always resolve
+ * via {@link resolveAssetId}.
  */
 
 import { quicRequest, publicQuicRequest } from './quic';
@@ -94,16 +102,115 @@ const parseAtomsOrNull = (v: unknown): string | null => {
   return parseAtoms(v);
 };
 
-const normalizeBalance = (b: TokenBalanceResponse): TokenBalanceResponse => ({
-  ...b,
-  balance: parseAtoms(b.balance),
-});
+/** Raw balance payload from either assets or legacy token endpoints. */
+type RawBalance = {
+  asset_id?: string;
+  token_id?: string;
+  balance?: unknown;
+  decimals?: number;
+  symbol?: string;
+  name?: string;
+  is_creator?: boolean;
+};
 
-const normalizeTokenInfo = (t: TokenInfoResponse): TokenInfoResponse => ({
-  ...t,
-  total_supply: parseAtoms(t.total_supply),
-  max_supply: parseAtomsOrNull(t.max_supply),
-});
+/** Raw list item from GET /assets or GET /token/list. */
+type RawListItem = {
+  asset_id?: string;
+  token_id?: string;
+  name?: string;
+  symbol?: string;
+  decimals?: number;
+  total_supply?: unknown;
+};
+
+/** Raw detail from GET /assets/{id} or GET /token/{id}. */
+type RawTokenInfo = {
+  asset_id?: string;
+  token_id?: string;
+  name?: string;
+  symbol?: string;
+  decimals?: number;
+  total_supply?: unknown;
+  max_supply?: unknown;
+  creator?: string;
+  creator_key_id?: string;
+  is_deflationary?: boolean;
+  created_at_block?: number | null;
+  launched_at_height?: number | null;
+};
+
+const normalizeBalance = (b: RawBalance): TokenBalanceResponse => {
+  const id = resolveAssetId(b);
+  return {
+    token_id: id,
+    asset_id: id || undefined,
+    balance: parseAtoms(b.balance),
+    decimals: b.decimals as number,
+    symbol: b.symbol ?? '',
+    name: b.name ?? '',
+    is_creator: b.is_creator,
+  };
+};
+
+const normalizeListItem = (t: RawListItem): TokenListItem => {
+  const id = resolveAssetId(t);
+  return {
+    token_id: id,
+    asset_id: id || undefined,
+    name: t.name ?? '',
+    symbol: t.symbol ?? '',
+    decimals: t.decimals as number,
+    total_supply: parseAtoms(t.total_supply),
+  };
+};
+
+const normalizeTokenInfo = (t: RawTokenInfo): TokenInfoResponse => {
+  const id = resolveAssetId(t);
+  const height = t.created_at_block ?? t.launched_at_height ?? 0;
+  return {
+    token_id: id,
+    asset_id: id || undefined,
+    name: t.name ?? '',
+    symbol: t.symbol ?? '',
+    decimals: t.decimals as number,
+    total_supply: parseAtoms(t.total_supply),
+    max_supply: parseAtomsOrNull(t.max_supply),
+    creator: t.creator ?? t.creator_key_id ?? '',
+    is_deflationary: t.is_deflationary ?? false,
+    created_at_block: typeof height === 'number' ? height : 0,
+  };
+};
+
+const normalizeCreateResponse = (data: TokenCreateResponse): TokenCreateResponse => {
+  const id = resolveAssetId(data);
+  return {
+    ...data,
+    token_id: id || data.token_id,
+    asset_id: id || data.asset_id,
+  };
+};
+
+/**
+ * Prefer the assets path; fall back to the legacy token path when the node
+ * does not yet expose the SA-8 successor (or returns an error on it).
+ * Once every production node is past Sunset and hard removal, delete the
+ * legacy branch.
+ */
+async function assetsThenLegacy<T>(
+  label: string,
+  assetsCall: () => Promise<T>,
+  legacyCall: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await assetsCall();
+  } catch (err) {
+    console.warn(
+      `[TokenService] ${label}: assets path failed, falling back to legacy token path:`,
+      err,
+    );
+    return legacyCall();
+  }
+}
 
 class TokenService {
   /** GET /api/v1/token/nonce/{token_id}/{address} - for all tokens including SOV */
@@ -361,58 +468,129 @@ class TokenService {
     return data;
   }
 
-  /** GET /api/v1/token/{token_id} */
+  /** GET /api/v1/assets/{id} (fallback: /api/v1/token/{id}) */
   async getTokenInfo(tokenId: string): Promise<TokenInfoResponse> {
-    console.log('[TokenService] Fetching token info:', tokenId);
-    const data = await quicRequest<TokenInfoResponse>(
-      `/api/v1/token/${tokenId}`,
+    console.log('[TokenService] Fetching asset/token info:', tokenId);
+    const data = await assetsThenLegacy(
+      'getTokenInfo',
+      () => quicRequest<RawTokenInfo>(`/api/v1/assets/${tokenId}`),
+      () => quicRequest<RawTokenInfo>(`/api/v1/token/${tokenId}`),
     );
-    console.log('[TokenService] Token info retrieved:', data.name);
-    return normalizeTokenInfo(data);
+    const normalized = normalizeTokenInfo(data);
+    console.log('[TokenService] Info retrieved:', normalized.name);
+    return normalized;
   }
 
-  /** GET /api/v1/token/{token_id}/balance/{address} */
+  /** GET /api/v1/assets/{id}/balances/{address} (fallback: /token/{id}/balance/{address}) */
   async getTokenBalance(
     tokenId: string,
     address: string,
   ): Promise<TokenBalanceResponse> {
-    console.log('[TokenService] Fetching balance for:', address);
-    const data = await quicRequest<TokenBalanceResponse>(
-      `/api/v1/token/${tokenId}/balance/${address}`,
+    console.log('[TokenService] Fetching balance for:', address, 'asset:', tokenId);
+    const data = await assetsThenLegacy(
+      'getTokenBalance',
+      () =>
+        quicRequest<RawBalance>(
+          `/api/v1/assets/${tokenId}/balances/${address}`,
+        ),
+      () =>
+        quicRequest<RawBalance>(
+          `/api/v1/token/${tokenId}/balance/${address}`,
+        ),
     );
     const normalized = normalizeBalance(data);
     console.log('[TokenService] Balance retrieved:', normalized.balance);
     return normalized;
   }
 
-  /** GET /api/v1/token/list */
+  /** GET /api/v1/assets (fallback: /api/v1/token/list) */
   async listTokens(): Promise<TokenListResponse> {
-    console.log('[TokenService] Fetching token list');
-    const data = await quicRequest<TokenListResponse>('/api/v1/token/list');
-    console.log('[TokenService] Token list retrieved:', data.count, 'tokens');
-    return {
-      ...data,
-      tokens: (data.tokens || []).map(t => ({
-        ...t,
-        total_supply: parseAtoms(t.total_supply),
-      })),
-    };
+    console.log('[TokenService] Fetching asset/token list');
+    const mapped = await assetsThenLegacy(
+      'listTokens',
+      async () => {
+        const data = await quicRequest<{
+          assets?: RawListItem[];
+          tokens?: RawListItem[];
+          count?: number;
+        }>('/api/v1/assets');
+        const items = data.assets ?? data.tokens ?? [];
+        return {
+          tokens: items.map(normalizeListItem),
+          count: data.count ?? items.length,
+        };
+      },
+      async () => {
+        const data = await quicRequest<{
+          tokens?: RawListItem[];
+          count?: number;
+        }>('/api/v1/token/list');
+        const items = data.tokens ?? [];
+        return {
+          tokens: items.map(normalizeListItem),
+          count: data.count ?? items.length,
+        };
+      },
+    );
+    console.log(
+      '[TokenService] List retrieved:',
+      mapped.count,
+      'assets/tokens',
+    );
+    return mapped;
   }
 
-  /** GET /api/v1/token/balances/{address} */
+  /**
+   * GET /api/v1/assets/balances/{address} — bulk portfolio (1 request).
+   * Fallback: GET /api/v1/token/balances/{address}.
+   * Do not replace with list + N per-asset balance calls.
+   */
   async getUserTokenBalances(address: string): Promise<TokenBalanceResponse[]> {
-    console.log('[TokenService] Fetching user token balances:', address);
-    const data = await quicRequest<{
-      address: string;
-      balances: TokenBalanceResponse[];
-    }>(`/api/v1/token/balances/${address}`);
-    const balances = (data.balances || []).map(normalizeBalance);
+    console.log('[TokenService] Fetching user portfolio balances:', address);
+    const balances = await assetsThenLegacy(
+      'getUserTokenBalances',
+      async () => {
+        const data = await quicRequest<{
+          address?: string;
+          balances?: RawBalance[];
+        }>(`/api/v1/assets/balances/${address}`);
+        return (data.balances || []).map(normalizeBalance);
+      },
+      async () => {
+        const data = await quicRequest<{
+          address?: string;
+          balances?: RawBalance[];
+        }>(`/api/v1/token/balances/${address}`);
+        return (data.balances || []).map(normalizeBalance);
+      },
+    );
     console.log(
-      '[TokenService] User token balances retrieved:',
+      '[TokenService] User portfolio balances retrieved:',
       balances.length,
-      'tokens',
+      'assets',
     );
     return balances;
+  }
+
+  /**
+   * GET /api/v1/assets/symbol/available/{symbol}
+   * Fallback: GET /api/v1/token/symbol/available/{symbol}
+   */
+  async checkSymbolAvailable(
+    symbol: string,
+  ): Promise<{ symbol: string; available: boolean }> {
+    const symbolUpper = symbol.trim().toUpperCase();
+    return assetsThenLegacy(
+      'checkSymbolAvailable',
+      () =>
+        publicQuicRequest<{ symbol: string; available: boolean }>(
+          `/api/v1/assets/symbol/available/${symbolUpper}`,
+        ),
+      () =>
+        publicQuicRequest<{ symbol: string; available: boolean }>(
+          `/api/v1/token/symbol/available/${symbolUpper}`,
+        ),
+    );
   }
 
   /** POST /api/v1/token/burn — Dilithium-signed */
@@ -439,4 +617,4 @@ class TokenService {
 
 const tokenServiceInstance = new TokenService();
 export default tokenServiceInstance;
-export { TokenService };
+export { TokenService, resolveAssetId };

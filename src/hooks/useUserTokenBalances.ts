@@ -2,12 +2,14 @@ import { useMemo } from 'react';
 import { useAuth } from './useAuth';
 import { useAsyncData } from './useAsyncData';
 import { useTokenRegistry } from './useTokenRegistry';
-import tokenService from '../services/TokenService';
+import tokenService, { resolveAssetId } from '../services/TokenService';
 import { TokenBalanceResponse, TokenListItem } from '../types/token';
 import { atomsToDisplayLocale } from '../utils/tokenUnits';
 
 export interface TokenDisplay {
   token_id: string;
+  /** Same hex as token_id when dual-written (SA-8). */
+  asset_id?: string;
   symbol: string;
   name: string;
   /** Null when the node didn't provide decimals — token is in error state. */
@@ -38,18 +40,23 @@ const normalizeIdentityId = (identityId?: string | null): string | null => {
 };
 
 /**
- * Merge the chain-wide token registry with per-address balances.
+ * Merge the chain-wide asset registry with per-address balances.
  *
- * Every token known to the chain produces a display entry; balance is 0 when
- * the address holds none of that token. Caller decides whether to filter
- * (e.g. exclude SOV from the custom-tokens tab).
+ * Every asset known to the chain produces a display entry; balance is 0 when
+ * the address holds none. Caller decides whether to filter (e.g. exclude SOV
+ * from the custom-tokens tab).
+ *
+ * Keys use {@link resolveAssetId} so dual-write payloads never lose a row.
  */
 const mergeRegistryWithBalances = (
   registry: TokenListItem[],
   balances: TokenBalanceResponse[] | null,
 ): TokenDisplay[] => {
   const balanceMap = new Map<string, TokenBalanceResponse>();
-  (balances ?? []).forEach(b => balanceMap.set(b.token_id, b));
+  (balances ?? []).forEach(b => {
+    const id = resolveAssetId(b);
+    if (id) balanceMap.set(id, b);
+  });
 
   const buildDisplay = (
     token_id: string,
@@ -64,6 +71,7 @@ const mergeRegistryWithBalances = (
       );
       return {
         token_id,
+        asset_id: token_id,
         symbol,
         name,
         decimals: null,
@@ -74,6 +82,7 @@ const mergeRegistryWithBalances = (
     }
     return {
       token_id,
+      asset_id: token_id,
       symbol,
       name,
       decimals: decimalsRaw,
@@ -83,18 +92,21 @@ const mergeRegistryWithBalances = (
   };
 
   const merged: TokenDisplay[] = registry.map(item => {
-    const match = balanceMap.get(item.token_id);
+    const id = resolveAssetId(item);
+    const match = balanceMap.get(id);
     const atomicBalance = match?.balance ?? '0';
     const decimalsRaw = item.decimals ?? match?.decimals;
-    return buildDisplay(item.token_id, item.symbol, item.name, decimalsRaw, atomicBalance);
+    return buildDisplay(id, item.symbol, item.name, decimalsRaw, atomicBalance);
   });
 
-  // Any token returned by the balances endpoint that isn't in the registry
-  // (e.g. registry cache stale, newly-created token) still gets rendered.
+  // Any balance entry not already in the registry (stale cache, new launch)
+  // still gets rendered.
   (balances ?? []).forEach(b => {
-    if (!registry.some(t => t.token_id === b.token_id)) {
+    const id = resolveAssetId(b);
+    if (!id) return;
+    if (!registry.some(t => resolveAssetId(t) === id)) {
       merged.push(
-        buildDisplay(b.token_id, b.symbol, b.name, b.decimals, b.balance ?? '0'),
+        buildDisplay(id, b.symbol, b.name, b.decimals, b.balance ?? '0'),
       );
     }
   });
@@ -103,7 +115,10 @@ const mergeRegistryWithBalances = (
 };
 
 /**
- * Registry-merged token balances for an address.
+ * Registry-merged portfolio balances for an address.
+ *
+ * Loads bulk balances via GET /api/v1/assets/balances/{address} (TokenService
+ * falls back to legacy token path on older nodes).
  *
  * @param address Optional wallet ID or identity ID. Defaults to the current
  *   identity ID when omitted (legacy behavior). Pass `selectedWallet.id`
@@ -125,22 +140,19 @@ export const useUserTokenBalances = (address?: string | null) => {
   const { data: balances, loading: balancesLoading, error, retry } = useAsyncData(
     async () => {
       if (!queryAddress) return [];
-      try {
-        console.log(
-          '[useUserTokenBalances] 📡 Fetching token balances for:',
-          queryAddress,
-        );
-        const result = await tokenService.getUserTokenBalances(queryAddress);
-        console.log(
-          '[useUserTokenBalances] ✅ Received balances:',
-          result.length,
-          'tokens',
-        );
-        return result;
-      } catch (err) {
-        console.log('[useUserTokenBalances] ⚠️ Failed:', err);
-        return [];
-      }
+      console.log(
+        '[useUserTokenBalances] 📡 Fetching portfolio balances for:',
+        queryAddress,
+      );
+      // Surface real failures (do not swallow into []) so portfolio screens
+      // can show an error instead of a silent empty wallet.
+      const result = await tokenService.getUserTokenBalances(queryAddress);
+      console.log(
+        '[useUserTokenBalances] ✅ Received balances:',
+        result.length,
+        'assets',
+      );
+      return result;
     },
     [queryAddress],
     null,

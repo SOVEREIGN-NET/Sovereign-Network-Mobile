@@ -341,7 +341,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
         if (identity) {
           // Reject a malformed DID before it taints every downstream
-          // URL builder (wallet/list/{did}, token/balances/{did}, etc).
+          // URL builder (wallet/list/{did}, assets/balances/{did}, etc).
           // Older versions of this app wrote display-form strings
           // (e.g. `did:zhtp:abc...def`) into Keychain during failed
           // recover paths; any such entry blows the server's hex
@@ -1105,11 +1105,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     return () => sub.remove();
   }, [currentIdentity?.did]);
 
-  // Server-push inbound stream — one long-lived `/msg/inbound`
-  // subscription rides the persistent QUIC session, replacing the
-  // legacy 5 s `/msg/receive` poll. Server pushes envelope frames
-  // the moment they're routable, so messages arrive without
-  // polling latency and without burning a PQC handshake per tick.
+  // Server-push inbound stream — preferred path is long-lived
+  // `/msg/inbound` on the persistent QUIC session. When that open
+  // fails (known handshake/openFailed), MessagingService falls back
+  // to polling `/msg/receive` so clients stay in sync. AuthContext
+  // still owns the one-shot deposit drain on identity bind +
+  // foreground; live polling while a messaging screen is mounted
+  // lives in MessagingService.
   //
   // Lifecycle: open once when the identity is set. We deliberately
   // do NOT close on background transitions — the server's

@@ -34,8 +34,16 @@ class NativeQuic: NSObject {
   private let queue = DispatchQueue(label: "com.sovereignnetwork.quic", qos: .userInitiated)
   private let connectionLock = NSLock()
   private var quinnRequestQueue: [String: [QuinnQueuedRequest]] = [:]
+  /// True while a handshake *or* drain loop is running for this identity.
   private var quinnHandshakeInProgress: Set<String> = []
   private var quinnSessionIdPrefixByIdentity: [String: String] = [:]
+  /**
+   * Live UHP auth connections kept open across request bursts.
+   * Previously we `uhp_quic_close` after every queue drain, which forced
+   * a full connect+handshake for every `/msg/send` / `/msg/receive`.
+   * Reuse cuts handshake storms and length-prefix failures under load.
+   */
+  private var quinnLiveByIdentity: [String: (handle: UInt64, sessionBox: AuthSessionBox)] = [:]
   private final class AuthSessionBox {
     var session: AuthSession
 
@@ -309,16 +317,38 @@ class NativeQuic: NSObject {
       reject: reject
     )
 
-    var shouldStart = false
+    var startHandshake = false
+    var reuseLive: (handle: UInt64, sessionBox: AuthSessionBox)? = nil
+
     connectionLock.lock()
     quinnRequestQueue[identityId, default: []].append(request)
     if !quinnHandshakeInProgress.contains(identityId) {
       quinnHandshakeInProgress.insert(identityId)
-      shouldStart = true
+      if let live = quinnLiveByIdentity[identityId] {
+        reuseLive = live
+      } else {
+        startHandshake = true
+      }
     }
     connectionLock.unlock()
 
-    guard shouldStart else { return }
+    if let live = reuseLive {
+      // Drain on a background thread so we don't block the RN bridge.
+      let t = Thread {
+        self.drainQuinnQueue(
+          identityId: identityId,
+          quinnHandle: live.handle,
+          sessionBox: live.sessionBox,
+          keepAlive: true
+        )
+      }
+      t.stackSize = 2 * 1024 * 1024
+      t.qualityOfService = .userInitiated
+      t.start()
+      return
+    }
+
+    guard startHandshake else { return }
 
     // Dilithium5 signing requires ~1MB+ stack space; GCD threads only get 512KB.
     // Use a dedicated Thread with 2MB stack to avoid EXC_BAD_ACCESS stack overflow.
@@ -351,9 +381,6 @@ class NativeQuic: NSObject {
         do {
           let macKey = try deriveMacKey(sessionKey: result.session.sessionKey, handshakeHash: result.session.handshakeHash)
           let sessionPrefix = result.session.sessionId.prefix(8).map { String(format: "%02x", $0) }.joined()
-          self.connectionLock.lock()
-          self.quinnSessionIdPrefixByIdentity[identityId] = sessionPrefix
-          self.connectionLock.unlock()
           let session = AuthSession(
             sessionId: result.session.sessionId,
             macKey: macKey,
@@ -364,7 +391,17 @@ class NativeQuic: NSObject {
             lastActivity: Date()
           )
           let sessionBox = AuthSessionBox(session)
-          self.drainQuinnQueue(identityId: identityId, quinnHandle: result.handle, sessionBox: sessionBox)
+          self.connectionLock.lock()
+          self.quinnSessionIdPrefixByIdentity[identityId] = sessionPrefix
+          self.quinnLiveByIdentity[identityId] = (result.handle, sessionBox)
+          self.connectionLock.unlock()
+          print("[NativeQuic] ✅ Auth session live for identity (reuse enabled)")
+          self.drainQuinnQueue(
+            identityId: identityId,
+            quinnHandle: result.handle,
+            sessionBox: sessionBox,
+            keepAlive: true
+          )
         } catch {
           uhp_quic_close(result.handle)
           self.failQuinnQueue(identityId: identityId, error: error)
@@ -376,7 +413,19 @@ class NativeQuic: NSObject {
     handshakeThread.start()
   }
 
-  private func drainQuinnQueue(identityId: String, quinnHandle: UInt64, sessionBox: AuthSessionBox) {
+  /**
+   * Drain queued authenticated requests on `quinnHandle`.
+   * When `keepAlive` is true, the connection is retained in
+   * `quinnLiveByIdentity` for the next burst instead of closing.
+   * On RPC transport failure the live entry is dropped and remaining
+   * queue items trigger a fresh handshake.
+   */
+  private func drainQuinnQueue(
+    identityId: String,
+    quinnHandle: UInt64,
+    sessionBox: AuthSessionBox,
+    keepAlive: Bool
+  ) {
     while true {
       let nextRequest: QuinnQueuedRequest? = {
         connectionLock.lock()
@@ -396,7 +445,15 @@ class NativeQuic: NSObject {
       }()
 
       guard let request = nextRequest else {
-        uhp_quic_close(quinnHandle)
+        if !keepAlive {
+          connectionLock.lock()
+          if quinnLiveByIdentity[identityId]?.handle == quinnHandle {
+            quinnLiveByIdentity.removeValue(forKey: identityId)
+          }
+          connectionLock.unlock()
+          uhp_quic_close(quinnHandle)
+        }
+        // keepAlive: leave handle in quinnLiveByIdentity for reuse
         return
       }
 
@@ -429,22 +486,126 @@ class NativeQuic: NSObject {
           "sessionIdPrefix": sessionPrefix
         ]
         request.resolve(response)
+        sessionBox.session = currentSession
       case .failure(let error):
         request.reject("QUIC_ERROR", error.localizedDescription, error)
+        // Connection is dead — drop live entry and re-handshake remainder.
+        connectionLock.lock()
+        if quinnLiveByIdentity[identityId]?.handle == quinnHandle {
+          quinnLiveByIdentity.removeValue(forKey: identityId)
+        }
+        quinnHandshakeInProgress.remove(identityId)
+        let remaining = quinnRequestQueue[identityId] ?? []
+        connectionLock.unlock()
+        uhp_quic_close(quinnHandle)
+        if !remaining.isEmpty {
+          print("[NativeQuic] ⚠ Auth RPC failed; re-handshaking \(remaining.count) queued request(s)")
+          // Kick a fresh handshake for whatever is still queued.
+          // Re-enqueue is already done; just clear busy and re-trigger.
+          connectionLock.lock()
+          let shouldKick = !quinnHandshakeInProgress.contains(identityId)
+            && !(quinnRequestQueue[identityId] ?? []).isEmpty
+          if shouldKick {
+            quinnHandshakeInProgress.insert(identityId)
+          }
+          connectionLock.unlock()
+          if shouldKick {
+            self.startFreshHandshake(identityId: identityId, spkiPin: Data())
+          }
+        }
+        return
       }
+    }
+  }
 
-      sessionBox.session = currentSession
+  /// Start a new handshake for an identity that already has queued work.
+  private func startFreshHandshake(identityId: String, spkiPin: Data) {
+    let handshakeThread = Thread {
+      let handshakeResult: Result<QuinnHandshakeResult, Error>
+      if self.useLibClientHandshake {
+        handshakeResult = self.performHandshakeViaLibClient(
+          host: self.quinnControlPlaneHost,
+          port: Int(self.quinnControlPlanePort),
+          serverName: self.quinnControlPlaneServerName,
+          spkiPin: spkiPin,
+          identityId: identityId
+        )
+      } else {
+        handshakeResult = self.performLegacyHandshake(
+          host: self.quinnControlPlaneHost,
+          port: Int(self.quinnControlPlanePort),
+          serverName: self.quinnControlPlaneServerName,
+          spkiPin: spkiPin,
+          identityId: identityId,
+          chainId: 0
+        )
+      }
+      switch handshakeResult {
+      case .failure(let error):
+        self.failQuinnQueue(identityId: identityId, error: error)
+      case .success(let result):
+        do {
+          let macKey = try deriveMacKey(
+            sessionKey: result.session.sessionKey,
+            handshakeHash: result.session.handshakeHash
+          )
+          let sessionPrefix = result.session.sessionId.prefix(8).map {
+            String(format: "%02x", $0)
+          }.joined()
+          let session = AuthSession(
+            sessionId: result.session.sessionId,
+            macKey: macKey,
+            sequence: 1,
+            clientDid: result.session.clientDid,
+            serverDid: result.session.peerDid,
+            createdAt: Date(),
+            lastActivity: Date()
+          )
+          let sessionBox = AuthSessionBox(session)
+          self.connectionLock.lock()
+          self.quinnSessionIdPrefixByIdentity[identityId] = sessionPrefix
+          self.quinnLiveByIdentity[identityId] = (result.handle, sessionBox)
+          self.connectionLock.unlock()
+          self.drainQuinnQueue(
+            identityId: identityId,
+            quinnHandle: result.handle,
+            sessionBox: sessionBox,
+            keepAlive: true
+          )
+        } catch {
+          uhp_quic_close(result.handle)
+          self.failQuinnQueue(identityId: identityId, error: error)
+        }
+      }
+    }
+    handshakeThread.stackSize = 2 * 1024 * 1024
+    handshakeThread.qualityOfService = .userInitiated
+    handshakeThread.start()
+  }
+
+  private func closeAllLiveAuthSessions() {
+    connectionLock.lock()
+    let lives = Array(quinnLiveByIdentity.values)
+    quinnLiveByIdentity.removeAll()
+    connectionLock.unlock()
+    for live in lives {
+      uhp_quic_close(live.handle)
     }
   }
 
   private func failQuinnQueue(identityId: String, error: Error) {
+    var liveHandle: UInt64?
     let queued: [QuinnQueuedRequest] = {
       connectionLock.lock()
       defer { connectionLock.unlock() }
       let queue = quinnRequestQueue.removeValue(forKey: identityId) ?? []
       quinnHandshakeInProgress.remove(identityId)
+      liveHandle = quinnLiveByIdentity.removeValue(forKey: identityId)?.handle
       return queue
     }()
+    if let h = liveHandle {
+      uhp_quic_close(h)
+    }
 
     for request in queued {
       request.reject("QUIC_ERROR", "UHP handshake failed: \(error.localizedDescription)", error)
@@ -1004,8 +1165,14 @@ class NativeQuic: NSObject {
     connectionLock.lock()
     quinnRequestQueue.removeAll()
     quinnHandshakeInProgress.removeAll()
+    quinnSessionIdPrefixByIdentity.removeAll()
+    let lives = Array(quinnLiveByIdentity.values)
+    quinnLiveByIdentity.removeAll()
     connectionLock.unlock()
-
+    for live in lives {
+      uhp_quic_close(live.handle)
+    }
+    print("[NativeQuic] cancelAll — dropped live auth sessions")
     resolve(true)
   }
 
@@ -1148,10 +1315,15 @@ class NativeQuic: NSObject {
     quinnRequestQueue.removeAll()
     quinnHandshakeInProgress.removeAll()
     quinnSessionIdPrefixByIdentity.removeAll()
+    let lives = Array(quinnLiveByIdentity.values)
+    quinnLiveByIdentity.removeAll()
     connectionLock.unlock()
+    for live in lives {
+      uhp_quic_close(live.handle)
+    }
 
     let didMasked = expectedDid.count > 24 ? String(expectedDid.prefix(24)) + "…" : expectedDid
-    print("[NativeQuic] 🔀 Active validator switched: \(oldTarget) → \(host):\(port) (sni=\(serverName), did=\(didMasked))")
+    print("[NativeQuic] 🔀 Active validator switched: \(oldTarget) → \(host):\(port) (sni=\(serverName), did=\(didMasked)); live auth sessions closed")
     resolve([
       "host": host,
       "port": port,

@@ -338,6 +338,11 @@ pub extern "system" fn Java_com_sovereignnetworkmobile_LobbyAuth_nativeOpaqueLog
 }
 
 // ── nativeOpaqueLoginCancel ──────────────────────────────────────────
+//
+// Only free handles that were never passed to finish. Kotlin
+// `LobbyAuth.opaqueLoginCancel` tracks live handles so this is not
+// called after finish (finish always Box::from_raws the state). Calling
+// free twice is a native crash — do not reintroduce without a handle table.
 
 #[no_mangle]
 pub extern "system" fn Java_com_sovereignnetworkmobile_LobbyAuth_nativeOpaqueLoginCancel(

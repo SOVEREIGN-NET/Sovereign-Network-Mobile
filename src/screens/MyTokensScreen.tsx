@@ -156,6 +156,7 @@ const MyTokensScreen = ({ navigation }: any) => {
               } catch {
                 // optional balance
               }
+              const resolvedId = resolveAssetId(tokenInfo) || tokenId;
               const token: TokenWithInfo = {
                 token_id: tokenId,
                 name: asset.name || 'Unknown',
@@ -165,7 +166,7 @@ const MyTokensScreen = ({ navigation }: any) => {
                 dao_class: asset.dao_class,
                 share_link: asset.share_link || `zhtp://asset/${tokenId}`,
               };
-              tokenMap.set(tokenId, token);
+              tokenMap.set(resolvedId, token);
               allTokens.push(token);
             } catch {
               try {

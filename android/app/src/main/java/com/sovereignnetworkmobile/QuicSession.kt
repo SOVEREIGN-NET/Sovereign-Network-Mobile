@@ -68,19 +68,24 @@ class QuicSession private constructor(
         /**
          * Open a new session. `alpn`: 0 = zhtp-public/1, 1 = zhtp-uhp/2
          * (authenticated — requires a live `Identity`).
+         * [sni] must be the cert hostname when [host] is a raw IP.
          */
         fun open(
             host: String,
             port: Int,
             alpn: Int,
             identity: Identity?,
+            sni: String? = null,
         ): QuicSession? {
             val identityHandle = identity?.nativeHandle() ?: 0L
             if (alpn == 1 && identityHandle == 0L) return null
-            val handle = nativeSessionOpen(host, port, alpn, identityHandle)
+            val handle = nativeSessionOpen(host, port, alpn, identityHandle, sni ?: "")
             if (handle == 0L) return null
             return QuicSession(handle)
         }
+
+        /** Last lib-client open/rpc error (`stage=…: message`), or null. */
+        fun lastError(): String? = nativeSessionLastError()
 
         @JvmStatic
         private external fun nativeSessionOpen(
@@ -88,7 +93,11 @@ class QuicSession private constructor(
             port: Int,
             alpn: Int,
             identityHandle: Long,
+            sni: String,
         ): Long
+
+        @JvmStatic
+        private external fun nativeSessionLastError(): String?
 
         @JvmStatic
         private external fun nativeSessionClose(session: Long)
