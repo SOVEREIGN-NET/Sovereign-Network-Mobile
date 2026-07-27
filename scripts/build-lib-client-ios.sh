@@ -8,7 +8,14 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 PATCH_FILE="$PROJECT_ROOT/patches/lib-client-ios-ffi.patch"
-LIB_CLIENT_DIR="$PROJECT_ROOT/../The-Sovereign-Network"
+# Prefer SOVN (active monorepo name); fall back to The-Sovereign-Network.
+if [ -d "$PROJECT_ROOT/../SOVN/lib-client" ]; then
+  LIB_CLIENT_DIR="$PROJECT_ROOT/../SOVN"
+elif [ -d "$PROJECT_ROOT/../The-Sovereign-Network/lib-client" ]; then
+  LIB_CLIENT_DIR="$PROJECT_ROOT/../The-Sovereign-Network"
+else
+  LIB_CLIENT_DIR="$PROJECT_ROOT/../The-Sovereign-Network"
+fi
 IOS_LIB_DIR="$PROJECT_ROOT/ios/lib-client"
 
 echo "📦 Building lib-client for iOS..."
@@ -26,6 +33,7 @@ fi
 # Verify lib-client exists
 if [ ! -d "$LIB_CLIENT_DIR/lib-client" ]; then
   echo "❌ ERROR: lib-client not found at $LIB_CLIENT_DIR/lib-client"
+  echo "   Expected sibling checkout: ../SOVN or ../The-Sovereign-Network"
   exit 1
 fi
 
