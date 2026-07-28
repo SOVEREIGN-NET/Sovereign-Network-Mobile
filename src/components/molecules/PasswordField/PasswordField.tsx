@@ -6,9 +6,9 @@
 
 import React, { useState } from 'react';
 import { View, Pressable, TextInputProps as RNTextInputProps } from 'react-native';
-import { Text } from '../../atoms';
+import { EyeOpenIcon, EyeClosedIcon } from '../../atoms';
 import { FormField } from '../FormField/FormField';
-import { typography } from '../../../theme';
+import { colors, typography } from '../../../theme';
 
 export interface PasswordFieldProps extends Omit<RNTextInputProps, 'style' | 'error'> {
   label: string;
@@ -60,7 +60,11 @@ export const PasswordField = React.forwardRef<any, PasswordFieldProps>(
                 marginRight: -18,
               })}
             >
-              <Text style={{ fontSize: 22 }}>{isVisible ? '👁️' : '👁️‍🗨️'}</Text>
+              {isVisible ? (
+                <EyeOpenIcon size={22} color={colors.text_primary} />
+              ) : (
+                <EyeClosedIcon size={22} color={colors.text_primary} />
+              )}
             </Pressable>
           }
           {...inputProps}
