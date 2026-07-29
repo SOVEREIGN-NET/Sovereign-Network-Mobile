@@ -1,5 +1,11 @@
 // Atoms
 export {
+  ArrowIcon,
+  EyeClosedIcon,
+  EyeOpenIcon,
+  KeyIcon,
+  LockIcon,
+  WarningIcon,
   Card,
   Button,
   Text,
@@ -15,16 +21,12 @@ export {
   ActivityDot,
   RefreshRing,
   Skeleton,
-  ArrowIcon,
-  EyeClosedIcon,
-  EyeOpenIcon,
-  KeyIcon,
-  LockIcon,
   SearchIcon,
-  WarningIcon,
   Logo,
 } from './atoms';
 export type {
+  ArrowIconProps,
+  ArrowDirection,
   CardProps,
   ButtonProps,
   ButtonVariant,
@@ -46,14 +48,7 @@ export type {
   SectionLabelProps,
   RefreshRingProps,
   SkeletonProps,
-  ArrowIconProps,
-  ArrowDirection,
-  EyeClosedIconProps,
-  EyeOpenIconProps,
-  KeyIconProps,
-  LockIconProps,
   SearchIconProps,
-  WarningIconProps,
 } from './atoms';
 
 // Molecules

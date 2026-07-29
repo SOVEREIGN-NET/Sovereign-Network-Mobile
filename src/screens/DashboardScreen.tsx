@@ -1,445 +1,331 @@
-import React, { useMemo, useState } from 'react';
-import { View, TextInput, Animated, Pressable } from 'react-native';
+import React, { useCallback, useMemo, useRef, useState, useEffect } from 'react';
+import {
+  View,
+  TextInput,
+  Pressable,
+  Animated,
+  Dimensions,
+  Easing,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView,
+  StyleSheet,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { useNetworkNotices } from '../hooks/useNetworkNotices';
 import {
-  useTrendingTokens,
-  formatChange,
-  TokenData,
-} from '../hooks/useTrendingTokens';
-import {
   useTrendingDapps,
-  formatUserCount,
   getActivityColor,
 } from '../hooks/useTrendingDapps';
 import {
   ActivityDot,
   ArrowIcon,
-  Badge,
   Button,
-  Card,
   Column,
   DrawerItem,
   HeaderBar,
-  PouwRewardsCard,
   Row,
-  ScreenLayout,
   SideDrawer,
   Text,
 } from '../components';
-import type { ArrowDirection } from '../components';
-import { useTranslation } from '../i18n';
-import { borderRadius, colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, borderRadius } from '../theme';
 import SShieldLogo from '../components/atoms/Logo';
 
-const getTrendColor = (trend: TokenData['trend']) => {
-  if (trend === 'up') return colors.success;
-  if (trend === 'down') return colors.error;
-  return colors.text_secondary;
-};
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+const SEARCH_BAR_HEIGHT = 44;
 
-const getTrendDirection = (trend: TokenData['trend']): ArrowDirection => {
-  if (trend === 'up') return 'up';
-  if (trend === 'down') return 'down';
-  return 'right';
-};
+/**
+ * FIXED HERO CONSTANTS
+ */
+const LOGO_SIZE = 120;
+const SEARCH_BAR_GAP = spacing.lg; // 18
+const SEARCH_BAR_TOTAL_HEIGHT = 44;
+const HERO_HEIGHT = LOGO_SIZE + SEARCH_BAR_GAP + SEARCH_BAR_TOTAL_HEIGHT;
+const FIXED_HERO_TOP = (SCREEN_HEIGHT / 2) - (HERO_HEIGHT / 2) - 60;
 
-const NOTICE_STYLE: Record<
-  'info' | 'warning' | 'error',
-  { bg: string; border: string; text: string; icon: string }
-> = {
-  error:   { bg: '#3D1515', border: '#7B2020', text: '#FF6B6B', icon: '⚠' },
-  warning: { bg: '#3D2E00', border: '#7B5C00', text: '#FFB800', icon: '⚡' },
-  info:    { bg: '#0D2D45', border: '#0E4B7A', text: '#4FC3F7', icon: 'ℹ' },
+const WideChevronDown: React.FC<{ color: string; size?: number }> = ({
+  color,
+  size = 32,
+}) => (
+  <Svg width={size} height={size * 0.4} viewBox="0 0 48 20">
+    <Path d="M4 2 L24 18 L44 2" stroke={color} strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+  </Svg>
+);
+
+const DappRow: React.FC<{
+  dapp: { id: string; name: string; desc: string; url: string; activityLevel: string };
+  onPress: () => void;
+}> = ({ dapp, onPress }) => {
+  const activityColor = getActivityColor(dapp.activityLevel as any);
+  return (
+    <Pressable onPress={onPress} style={styles.dappRow}>
+      <Row gap="sm" align="center" style={{ flex: 1 }}>
+        <ActivityDot color={activityColor} />
+        <Column gap="xs" style={{ flex: 1 }}>
+          <Text variant="body" style={{ fontWeight: '600' }}>{dapp.name}</Text>
+          <Text variant="caption" style={{ color: colors.text_secondary }}>{dapp.desc}</Text>
+        </Column>
+      </Row>
+    </Pressable>
+  );
 };
 
 const DashboardScreen: React.FC<any> = ({ navigation }) => {
-  const { t } = useTranslation();
-  const [drawerVisible, setDrawerVisible] = useState(false);
+  const insets = useSafeAreaInsets();
   const { activeNotice, dismiss } = useNetworkNotices();
   const [urlInput, setUrlInput] = useState('zhtp://central.sov');
-  const trendingTokensData = useTrendingTokens();
-  const trendingDappsData = useTrendingDapps();
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const scrollRef = useRef<ScrollView>(null);
 
-  const drawerItems: DrawerItem[] = useMemo(() => {
-    const items: DrawerItem[] = [
-      {
-        id: 'pouw',
-        label: 'PoUW Rewards',
-        icon: '',
-        onPress: () => {
-          setDrawerVisible(false);
-          navigation.navigate('SIDTab', { screen: 'PoUW' });
-        },
-      },
-      {
-        id: 'history',
-        label: 'History',
-        icon: '',
-        onPress: () => {
-          setDrawerVisible(false);
-          navigation.navigate('SIDTab', { screen: 'History' });
-        },
-      },
-      {
-        id: 'bookmarks',
-        label: 'Bookmarks',
-        icon: '',
-        onPress: () => {
-          setDrawerVisible(false);
-          navigation.navigate('SIDTab', { screen: 'Bookmarks' });
-        },
-      },
-      {
-        id: 'favorites',
-        label: 'Favorites',
-        icon: '',
-        onPress: () => {
-          setDrawerVisible(false);
-          navigation.navigate('SIDTab', { screen: 'Favorites' });
-        },
-      },
-    ];
+  // ── Sticky search bar constants ──
+  const HEADER_BAR_HEIGHT = insets.top + spacing.xs + 40 + spacing.xs + 8;
+  const SEARCH_BAR_SCROLL_DISTANCE = Math.max(
+    0,
+    FIXED_HERO_TOP + LOGO_SIZE + SEARCH_BAR_GAP - HEADER_BAR_HEIGHT,
+  );
 
-    items.push({
-      id: 'settings',
-      label: 'Settings',
-      icon: '',
-      onPress: () => {
-        setDrawerVisible(false);
-        navigation.navigate('SIDTab', { screen: 'AppSettings' });
-      },
-    });
+  // Logo fades out as it scrolls up (completes early in the scroll)
+  const logoOpacity = scrollY.interpolate({
+    inputRange: [0, SEARCH_BAR_SCROLL_DISTANCE * 0.4],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
 
-    return items;
-  }, [navigation]);
+  // Sticky translate: keeps hero content pinned under header once it reaches the top
+  const stickyTranslate = scrollY.interpolate({
+    inputRange: [0, SEARCH_BAR_SCROLL_DISTANCE, SEARCH_BAR_SCROLL_DISTANCE + SCREEN_HEIGHT],
+    outputRange: [0, 0, SCREEN_HEIGHT],
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'extend',
+  });
 
-  const openBrowser = (url?: string) => {
+  const bobAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const bob = Animated.loop(
+      Animated.sequence([
+        Animated.timing(bobAnim, { toValue: -4, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(bobAnim, { toValue: 4, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(bobAnim, { toValue: 0, duration: 1200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    bob.start();
+    return () => { bob.stop(); };
+  }, [bobAnim]);
+
+  const trendingDapps = useTrendingDapps();
+  const loadedDapps = useMemo(() => {
+    if (!trendingDapps) return [];
+    return trendingDapps.slice(0, 3).map(d => ({
+      id: d.id,
+      name: d.name,
+      desc: d.desc,
+      url: d.url,
+      activityLevel: d.activityLevel,
+    }));
+  }, [trendingDapps]);
+
+  const openBrowser = useCallback((url?: string) => {
     const targetUrl = url || urlInput;
-    if (__DEV__) {
-      console.log('[🌐 Web4] Dashboard: Navigating to URL:', targetUrl);
+    if (targetUrl.startsWith('zhtp://') && targetUrl.length > 7) {
+      navigation.navigate('Browser', { url: targetUrl });
+    } else {
+      navigation.navigate('Web4SearchResults', { query: targetUrl });
     }
-    navigation.navigate('Browser', { url: targetUrl });
+  }, [navigation, urlInput]);
+
+  const handleScroll = Animated.event(
+    [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+    { useNativeDriver: true }
+  );
+
+  const NOTICE_STYLE: Record<'info' | 'warning' | 'error', { bg: string; border: string; text: string; icon: string }> = {
+    error:   { bg: '#3D1515', border: '#7B2020', text: '#FF6B6B', icon: '⚠' },
+    warning: { bg: '#3D2E00', border: '#7B5C00', text: '#FFB800', icon: '⚡' },
+    info:    { bg: '#0D2D45', border: '#0E4B7A', text: '#4FC3F7', icon: 'ℹ' },
   };
 
-  const { trendingDapps, trendingTokens } = t.dashboard;
-
   return (
-    <>
-      <HeaderBar
-        onMenuPress={() => setDrawerVisible(true)}
-        onBalancePress={() => navigation.navigate('SIDTab', { screen: 'PoUW' })}
-        showHamburger={false}
-      />
-      {activeNotice && (() => {
-        const s = NOTICE_STYLE[activeNotice.level];
-        return (
+    <View style={{ flex: 1, backgroundColor: colors.bg_darkest }}>
+      {/* HeaderBar - absolute at top */}
+      <View style={{ zIndex: 500, position: 'absolute', top: 0, left: 0, right: 0 }}>
+        <HeaderBar />
+        {activeNotice && (
           <Pressable
             onPress={() => dismiss(activeNotice.id)}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              backgroundColor: s.bg,
-              borderBottomWidth: 1,
-              borderBottomColor: s.border,
-              paddingVertical: spacing.sm,
-              paddingHorizontal: spacing.lg,
-              gap: spacing.sm,
-            }}
+            style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: NOTICE_STYLE[activeNotice.level].bg, borderBottomWidth: 1, borderBottomColor: NOTICE_STYLE[activeNotice.level].border, paddingVertical: spacing.sm, paddingHorizontal: spacing.lg, gap: spacing.sm }}
           >
-            <Text style={{ fontSize: typography.size.sm, color: s.text }}>{s.icon}</Text>
-            <Text style={{ flex: 1, fontSize: typography.size.xs, color: s.text, lineHeight: 18 }}>
-              {activeNotice.message}
-            </Text>
-            <Text style={{ fontSize: typography.size.md, color: s.text, opacity: 0.7 }}>×</Text>
+            <Text style={{ fontSize: typography.size.sm, color: NOTICE_STYLE[activeNotice.level].text }}>{NOTICE_STYLE[activeNotice.level].icon}</Text>
+            <Text style={{ flex: 1, fontSize: typography.size.xs, color: NOTICE_STYLE[activeNotice.level].text, lineHeight: 18 }}>{activeNotice.message}</Text>
+            <Text style={{ fontSize: typography.size.md, color: NOTICE_STYLE[activeNotice.level].text, opacity: 0.7 }}>×</Text>
           </Pressable>
-        );
-      })()}
-      <ScreenLayout
-        paddingTop={spacing.lg}
-        paddingBottom={spacing.xl}
-        safeAreaEdges={['bottom']}
+        )}
+      </View>
+
+      {/* ScrollView contains everything — touch handling works naturally */}
+      <Animated.ScrollView
+        ref={scrollRef}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+        snapToOffsets={[0, SEARCH_BAR_SCROLL_DISTANCE]}
+        snapToEnd={false}
+        decelerationRate="fast"
+        contentContainerStyle={{ paddingBottom: SCREEN_HEIGHT }}
+        style={{ flex: 1 }}
       >
-        <SideDrawer
-          visible={drawerVisible}
-          onClose={() => setDrawerVisible(false)}
-          items={drawerItems}
-          title="Menu"
-        />
+        {/* Top spacer: pushes hero to center of screen initially */}
+        <View style={{ height: FIXED_HERO_TOP }} />
 
-        <View style={{ alignItems: 'center', marginBottom: spacing.xl }}>
-          <SShieldLogo size={80} />
-        </View>
+        {/* Hero content — scrolls up, then sticks under header via stickyTranslate */}
+        <Animated.View style={{ transform: [{ translateY: stickyTranslate }] }}>
+          {/* Logo — fades out as it scrolls up */}
+          <Animated.View style={{ opacity: logoOpacity, alignItems: 'center' }}>
+            <SShieldLogo size={120} />
+          </Animated.View>
 
-        {/* URL Bar */}
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: spacing.xs,
-            height: 44,
-            marginBottom: spacing.md,
-          }}
-        >
-          <View
-            style={{
-              flex: 1,
-              flexDirection: 'row',
-              alignItems: 'center',
-              borderRadius: 12,
-              backgroundColor: colors.bg_dark,
-              borderWidth: 1,
-              borderColor: colors.border,
-              paddingHorizontal: spacing.sm,
-              height: 40,
-            }}
-          >
-            <TextInput
-              placeholder="zhtp://..."
-              placeholderTextColor={colors.text_placeholder}
-              value={urlInput}
-              onChangeText={setUrlInput}
-              onSubmitEditing={() => openBrowser()}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="go"
-              style={{
-                flex: 1,
-                color: colors.text_primary,
-                fontSize: 14,
-                paddingVertical: 0,
-                height: '100%',
-              }}
-            />
+          {/* Search bar */}
+          <View style={styles.searchBarWrapper}>
+            <View style={styles.searchBarInner}>
+              <View style={styles.inputContainer}>
+                <TextInput
+                  placeholder="Search or enter zhtp://..."
+                  placeholderTextColor={colors.text_placeholder}
+                  value={urlInput}
+                  onChangeText={setUrlInput}
+                  onSubmitEditing={() => openBrowser()}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  returnKeyType="go"
+                  style={styles.textInput}
+                />
+              </View>
+              <Button onPress={() => openBrowser()} size="sm" variant="primary" style={styles.goButton}>
+                <ArrowIcon direction="right" size={16} color={colors.text_primary} />
+              </Button>
+            </View>
           </View>
-          <Button
-            onPress={() => openBrowser()}
-            size="sm"
-            variant="primary"
-            style={{
-              width: 36,
-              height: 36,
-              paddingHorizontal: 0,
-              paddingVertical: 0,
-              justifyContent: 'center',
-              alignItems: 'center',
-              borderRadius: 18,
-            }}
-          >
-            <ArrowIcon size={16} color={colors.text_primary} direction="right" />
-          </Button>
-        </View>
 
-        <Card>
-          <Row
-            justify="space-between"
-            align="center"
-            style={{ marginBottom: spacing.sm }}
-          >
-            <Text variant="h3">{trendingDapps.title}</Text>
-            <Badge label="Live" variant="success" size="sm" />
-          </Row>
-          <Column gap="md">
-            {trendingDappsData.map(dapp => {
-              const activityColor = getActivityColor(dapp.activityLevel);
-              const glowBgColor = dapp.glowAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: ['transparent', 'rgba(0, 212, 255, 0.1)'],
-              });
+          {/* Domains section + indicator overlay */}
+          <View style={styles.domainsSection}>
+            <Text variant="h3" style={styles.domainsTitle}>Domains</Text>
+            {loadedDapps.map(dapp => (
+              <DappRow
+                key={dapp.id}
+                dapp={dapp}
+                onPress={() => openBrowser(dapp.url)}
+              />
+            ))}
 
-              return (
-                <Pressable
-                  key={dapp.id}
-                  onPress={() => {
-                    if (dapp.id === 'sovswap') {
-                      navigation.navigate('SovSwapHome');
-                      return;
-                    }
-                    openBrowser(dapp.url);
-                  }}
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    paddingVertical: spacing.sm,
-                    paddingHorizontal: spacing.md,
-                    borderRadius: borderRadius.lg,
-                    backgroundColor: colors.bg_darker,
-                  }}
-                >
-                  <Row gap="sm" align="center" style={{ flex: 1 }}>
-                    <ActivityDot color={activityColor} />
-                    <Column gap="xs" style={{ flex: 1 }}>
-                      <Text variant="body" style={{ fontWeight: '600' }}>
-                        {dapp.name}
-                      </Text>
-                      <Text
-                        variant="caption"
-                        style={{ color: colors.text_secondary }}
-                      >
-                        {dapp.desc}
-                      </Text>
-                    </Column>
-                  </Row>
-                  <Animated.View
-                    style={{
-                      alignItems: 'flex-end',
-                      paddingHorizontal: spacing.sm,
-                      paddingVertical: spacing.xs,
-                      borderRadius: borderRadius.base,
-                      backgroundColor: glowBgColor,
-                    }}
-                  >
-                    <Animated.View
-                      style={{
-                        transform: [
-                          {
-                            translateY: dapp.userCountAnim.interpolate({
-                              inputRange: [-1, 0, 1],
-                              outputRange: [-4, 0, 4],
-                            }),
-                          },
-                        ],
-                      }}
-                    >
-                      <Text
-                        variant="body"
-                        style={{ fontWeight: '600', color: colors.primary }}
-                      >
-                        {formatUserCount(dapp.activeUsers)}
-                      </Text>
-                    </Animated.View>
-                    <Text
-                      variant="caption"
-                      style={{ color: colors.text_secondary }}
-                    >
-                      active users
-                    </Text>
-                  </Animated.View>
-                </Pressable>
-              );
-            })}
-          </Column>
-        </Card>
+            {/* Indicator overlay — covers domains, fades out on scroll */}
+            <Animated.View
+              style={[
+                styles.indicatorOverlay,
+                {
+                  opacity: scrollY.interpolate({
+                    inputRange: [0, 80],
+                    outputRange: [1, 0],
+                    extrapolate: 'clamp',
+                  }),
+                  transform: [{ translateY: bobAnim }],
+                },
+              ]}
+              pointerEvents="none"
+            >
+              <Text style={styles.indicatorText} numberOfLines={1}>Scroll up to browse domains</Text>
+              <WideChevronDown color={colors.text_secondary} size={18} />
+            </Animated.View>
+          </View>
+        </Animated.View>
 
-        <Pressable onPress={() => navigation.navigate('ExplorerDashboard')}>
-          <Card>
-            <Row justify="space-between" align="center">
-              <Column gap="xs" style={{ flex: 1 }}>
-                <Text variant="body" style={{ fontWeight: '700' }}>
-                  Explorer
-                </Text>
-                <Text variant="caption" style={{ color: colors.text_secondary }}>
-                  Accounts, transactions, validators
-                </Text>
-              </Column>
-              <ArrowIcon size={18} color={colors.text_secondary} direction="right" style={{ opacity: 0.5 }} />
-            </Row>
-          </Card>
-        </Pressable>
-
-        {/* Oracle entry hidden — the OracleDashboard route still exists
-            in the stack, navigable from elsewhere. Restore by uncommenting
-            the Pressable + the `oracleReady` / `oracleStatus` /
-            `oracleHealthy` hooks above when the surface comes back. */}
-
-        {/* PoUW Rewards — interactive visualization of the network's
-            Proof-of-Useful-Work reward distribution. Data comes from
-            the public `/api/v1/pouw/status` endpoint on the same 60s
-            polling cadence as the oracle prices. */}
-        <PouwRewardsCard />
-
-        <Card>
-          <Row
-            justify="space-between"
-            align="center"
-            style={{ marginBottom: spacing.sm }}
-          >
-            <Text variant="h3">{trendingTokens.title}</Text>
-            <Badge label="Live" variant="success" size="sm" />
-          </Row>
-          <Column gap="md">
-            {trendingTokensData.map(token => {
-              const trendColor = getTrendColor(token.trend);
-              const flashBgColor = token.priceFlash.interpolate({
-                inputRange: [0, 1],
-                outputRange: [
-                  'transparent',
-                  token.trend === 'up'
-                    ? 'rgba(81, 207, 102, 0.15)'
-                    : 'rgba(255, 107, 107, 0.15)',
-                ],
-              });
-
-              return (
-                <View
-                  key={token.symbol}
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    paddingVertical: spacing.sm,
-                    paddingHorizontal: spacing.md,
-                    borderRadius: borderRadius.lg,
-                    backgroundColor: colors.bg_darker,
-                  }}
-                >
-                  <Column gap="xs" style={{ flex: 1 }}>
-                    <Text variant="body" style={{ fontWeight: '600' }}>
-                      {token.symbol}
-                    </Text>
-                    <Text
-                      variant="caption"
-                      style={{ color: colors.text_secondary }}
-                    >
-                      {token.name}
-                    </Text>
-                  </Column>
-                  <Animated.View
-                    style={{
-                      alignItems: 'flex-end',
-                      paddingHorizontal: spacing.sm,
-                      paddingVertical: spacing.xs,
-                      borderRadius: borderRadius.base,
-                      backgroundColor: flashBgColor,
-                    }}
-                  >
-                    {/* Absolute price hidden — only the trend arrow + %
-                        change remain so the row still flashes on update.
-                        Restore by re-adding the priceDisplay Text. */}
-                    {token.showVariation && (
-                      <Row gap="xs" align="center">
-                        <Animated.View
-                          style={{
-                            transform: [{ scale: token.arrowScale }],
-                          }}
-                        >
-                          <ArrowIcon
-                            size={12}
-                            color={trendColor}
-                            direction={getTrendDirection(token.trend)}
-                          />
-                        </Animated.View>
-                        <Text
-                          variant="caption"
-                          style={{
-                            color: trendColor,
-                            fontWeight: '500',
-                          }}
-                        >
-                          {formatChange(token.change)}
-                        </Text>
-                      </Row>
-                    )}
-                  </Animated.View>
-                </View>
-              );
-            })}
-          </Column>
-        </Card>
-      </ScreenLayout>
-    </>
+        {/* Bottom spacer for extra scroll room */}
+        <View style={{ height: SCREEN_HEIGHT }} />
+      </Animated.ScrollView>
+    </View>
   );
 };
+
+const styles = StyleSheet.create({
+  searchBarWrapper: {
+    width: '100%',
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.lg,
+  },
+  searchBarInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    height: SEARCH_BAR_HEIGHT,
+  },
+  inputContainer: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    backgroundColor: colors.bg_dark,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.sm,
+    height: 40,
+  },
+  textInput: {
+    flex: 1,
+    color: colors.text_primary,
+    fontSize: 14,
+    paddingVertical: 0,
+    height: '100%',
+  },
+  goButton: {
+    width: 36,
+    height: 36,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 18,
+  },
+  indicatorText: {
+    fontWeight: '600',
+    color: colors.text_secondary,
+    marginBottom: spacing.xs,
+  },
+  indicatorOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    backgroundColor: colors.bg_darkest,
+    paddingTop: spacing.md,
+  },
+  domainsSection: {
+    width: '100%',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    backgroundColor: colors.bg_darkest,
+    minHeight: SCREEN_HEIGHT * 0.5,
+    overflow: 'hidden',
+  },
+  domainsTitle: {
+    marginBottom: spacing.md,
+    color: colors.text_primary,
+    fontSize: 20,
+    fontWeight: '600',
+  },
+  dappRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: borderRadius.lg,
+    backgroundColor: colors.bg_darker,
+    marginBottom: spacing.sm,
+  },
+});
 
 export default DashboardScreen;

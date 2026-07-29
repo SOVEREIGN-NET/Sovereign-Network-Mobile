@@ -406,14 +406,6 @@ const SIDStack = () => {
         }}
       />
       <Stack.Screen
-        name="PoUW"
-        component={PoUWScreen}
-        options={{
-          headerShown: false,
-          title: 'PoUW Rewards',
-        }}
-      />
-      <Stack.Screen
         name="BuyCrypto"
         component={BuyCryptoScreen}
         options={{
@@ -490,10 +482,36 @@ const MessagesStack = () => {
 };
 
 // Tab Icon Components - Simple geometric icons using Views
-import { SearchIcon } from '../components';
 
-const SearchTabIcon = ({ color }: { color: string }) => (
-  <SearchIcon size={16} color={color} />
+const HomeIcon = ({ color }: { color: string }) => (
+  <View
+    style={{
+      width: 24,
+      height: 24,
+      justifyContent: 'center',
+      alignItems: 'center',
+    }}
+  >
+    <View
+      style={{
+        width: 14,
+        height: 12,
+        borderWidth: 1.5,
+        borderColor: color,
+        borderTopWidth: 0,
+      }}
+    />
+    <View
+      style={{
+        width: 8,
+        height: 8,
+        borderWidth: 1.5,
+        borderColor: color,
+        marginTop: -6,
+        marginLeft: 3,
+      }}
+    />
+  </View>
 );
 
 const BriefcaseIcon = ({ color }: { color: string }) => (
@@ -723,6 +741,14 @@ const RootNavigator = () => {
             headerTitleStyle: { color: colors.text_primary },
           }}
         />
+        <Stack.Screen
+          name="PoUW"
+          component={PoUWScreen}
+          options={{
+            headerShown: false,
+            title: 'PoUW Rewards',
+          }}
+        />
       </Stack.Navigator>
     </NavigationContainer>
   );
@@ -750,7 +776,7 @@ const MainTabs = () => {
           {
             title: 'Dashboard',
             tabBarLabel: 'Dashboard',
-            tabBarIcon: SearchTabIcon,
+            tabBarIcon: HomeIcon,
           } as any
         }
       />

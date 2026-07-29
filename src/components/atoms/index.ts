@@ -42,26 +42,16 @@ export type { RefreshRingProps } from './RefreshRing';
 export { Skeleton } from './Skeleton';
 export type { SkeletonProps } from './Skeleton';
 
-// Icons
 export { ArrowIcon } from './ArrowIcon';
 export type { ArrowIconProps, ArrowDirection } from './ArrowIcon';
-
-export { EyeClosedIcon } from './EyeClosedIcon';
-export type { EyeClosedIconProps } from './EyeClosedIcon';
-
-export { EyeOpenIcon } from './EyeOpenIcon';
-export type { EyeOpenIconProps } from './EyeOpenIcon';
-
-export { KeyIcon } from './KeyIcon';
-export type { KeyIconProps } from './KeyIcon';
-
-export { LockIcon } from './LockIcon';
-export type { LockIconProps } from './LockIcon';
 
 export { default as SearchIcon } from './SearchIcon';
 export type { SearchIconProps } from './SearchIcon';
 
-export { WarningIcon } from './WarningIcon';
-export type { WarningIconProps } from './WarningIcon';
-
 export { default as Logo } from './Logo';
+
+export { LockIcon } from './LockIcon';
+export { KeyIcon } from './KeyIcon';
+export { EyeOpenIcon } from './EyeOpenIcon';
+export { EyeClosedIcon } from './EyeClosedIcon';
+export { WarningIcon } from './WarningIcon';
