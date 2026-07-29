@@ -1,12 +1,21 @@
 /**
  * HeaderBar Component
- * Top navigation bar with hamburger menu, balance text, and connection status
- * Used in Dashboard/Browser screens
+ * Top navigation bar with:
+ *  - Left: hamburger (☰) icon → opens a utility dropdown menu
+ *          (Block Explorer, PoUW Rewards)
+ *  - Center: SOV reward counter (display only)
+ *  - Right: connection status indicator
+ *
+ * The hamburger dropdown replaces the previous SideDrawer "Menu" button
+ * in screens that use it as a utility nav. Screens that still want a
+ * full side drawer should continue passing onMenuPress separately.
  */
 
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Pressable, StyleSheet } from 'react-native';
+import { View, Pressable, StyleSheet, Modal, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { Text, Row } from '../../atoms';
 import { colors, spacing, typography, shadows } from '../../../theme';
 import { useTranslation } from '../../../i18n';
@@ -14,27 +23,41 @@ import { useNodeConnectionStatus } from '../../../hooks/useNodeConnectionStatus'
 import { useRewardCounter } from '../../../hooks/useRewardCounter';
 
 export interface HeaderBarProps {
-  onMenuPress: () => void;
+  onMenuPress?: () => void;
+  onBackPress?: () => void;
   sovAddress?: string;
   isConnected?: boolean;
   onConnectionStatusChange?: (connected: boolean, latencyMs?: number) => void;
+  /** Still fired on SOV counter tap, but by default the parent no longer
+   *  navigates to PoUW — that's now in the dropdown. */
   onBalancePress?: () => void;
   showHamburger?: boolean;
+  /** Optional overrides for the standard hamburger dropdown menu actions.
+   *  If not provided, the HeaderBar uses its own internal navigation logic. */
+  onNavigateExplorer?: () => void;
+  onNavigatePouw?: () => void;
 }
 
 const HeaderBar: React.FC<HeaderBarProps> = ({
   onMenuPress,
+  onBackPress,
   sovAddress,
   isConnected: isConnectedProp,
   onConnectionStatusChange,
   onBalancePress,
   showHamburger = true,
+  onNavigateExplorer,
+  onNavigatePouw,
 }) => {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<any>();
   const { t } = useTranslation();
 
   // SOV reward counter
   const { displayBalance, maturesAt } = useRewardCounter();
+
+  // Dropdown state
+  const [dropdownVisible, setDropdownVisible] = useState(false);
 
   // Maturation banner — dismiss on tap or after 10s; reappears if maturesAt changes
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -84,6 +107,18 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
     return isConnected ? t.headerbar.connected : t.headerbar.offline;
   };
 
+  const handleDropdownItem = (action: string) => {
+    setDropdownVisible(false);
+    switch (action) {
+      case 'explorer':
+        onNavigateExplorer ? onNavigateExplorer() : navigation.navigate('MainTabs', { screen: 'DashboardTab', params: { screen: 'ExplorerDashboard' } });
+        break;
+      case 'pouw':
+        onNavigatePouw ? onNavigatePouw() : navigation.navigate('PoUW');
+        break;
+    }
+  };
+
   const styles = StyleSheet.create({
     container: {
       backgroundColor: colors.bg_dark,
@@ -93,6 +128,7 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
       ...shadows.sm,
+      zIndex: 100,
     },
     contentRow: {
       flexDirection: 'row',
@@ -113,8 +149,8 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
       justifyContent: 'flex-end',
     },
     hamburger: {
-      padding: spacing.sm,
-      marginLeft: -spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
     },
     hamburgerIcon: {
       width: 24,
@@ -122,9 +158,9 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
       justifyContent: 'space-between',
     },
     hamburgerLine: {
-      height: 2,
+      height: 2.5,
       backgroundColor: colors.text_primary,
-      borderRadius: 1,
+      borderRadius: 2,
     },
     centerSection: {
       position: 'absolute',
@@ -134,10 +170,8 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
       bottom: 0,
       alignItems: 'center',
       flexDirection: 'row',
-      gap: spacing.md,
-    },
-    centerJustify: {
       justifyContent: 'center',
+      gap: spacing.md,
     },
     addressText: {
       fontSize: typography.size.md,
@@ -193,18 +227,91 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
       paddingLeft: spacing.sm,
       opacity: 0.7,
     },
+    dropdownOverlay: {
+      flex: 1,
+    },
+    dropdownMenu: {
+      position: 'absolute',
+      top: insets.top + 44,
+      left: spacing.sm,
+      backgroundColor: colors.bg_darker,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      minWidth: 220,
+      paddingVertical: spacing.xs,
+      ...shadows.md,
+    },
+    dropdownItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: spacing.md,
+      paddingHorizontal: spacing.md,
+    },
+    dropdownItemText: {
+      fontSize: typography.size.md,
+      color: colors.text_primary,
+      fontWeight: '500',
+    },
   });
+
+  // Simple SVG icons for the dropdown menu
+  const ExplorerIcon = () => (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="9" stroke={colors.text_primary} strokeWidth={1.5} />
+      <Path d="M12 3a9 9 0 0 1 9 9" stroke={colors.text_primary} strokeWidth={1.5} />
+      <Path d="M12 21a9 9 0 0 0 9-9" stroke={colors.text_primary} strokeWidth={1.5} />
+      <Path d="M3 12h18" stroke={colors.text_primary} strokeWidth={1.5} />
+      <Path d="M12 3v18" stroke={colors.text_primary} strokeWidth={1.5} />
+    </Svg>
+  );
+
+  const PouwIcon = () => (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"
+        stroke={colors.text_primary}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+
+  const dropdownItems = [
+    { id: 'explorer', label: 'Block Explorer', icon: ExplorerIcon },
+    { id: 'pouw', label: 'PoUW Rewards', icon: PouwIcon },
+  ];
 
   return (
     <View style={styles.container}>
       <Row style={styles.contentRow}>
-        {/* Hamburger Menu */}
+        {/* Left slot: renders hamburger when enabled, otherwise empty
+            placeholder to keep the right slot pinned to the right */}
         <View style={[styles.sideSlot, styles.leftSlot]}>
-          {showHamburger && (
-            <Pressable
-              onPress={onMenuPress}
+          {onBackPress ? (
+            <TouchableOpacity
+              onPress={onBackPress}
               style={styles.hamburger}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Go back"
+            >
+              <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M19 12H5M5 12L12 19M5 12L12 5"
+                  stroke={colors.text_primary}
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </TouchableOpacity>
+          ) : showHamburger && (
+            <Pressable
+              onPress={() => (onMenuPress ? onMenuPress() : setDropdownVisible(true))}
+              style={styles.hamburger}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Open navigation menu"
             >
               <View style={styles.hamburgerIcon}>
                 <View style={styles.hamburgerLine} />
@@ -215,11 +322,12 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
           )}
         </View>
 
-        {/* Center: SOV Balance Counter - Tappable */}
+        {/* Center: SOV Balance Counter — display only by default; parent
+            can pass onBalancePress for custom behavior (default: no-op) */}
         <Pressable
           onPress={onBalancePress}
-          style={[styles.centerSection, styles.centerJustify]}
-          pointerEvents="box-only"
+          style={styles.centerSection}
+          pointerEvents="box-none"
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
           <Text style={styles.sovLabel}>{sovLabel}</Text>
@@ -261,6 +369,41 @@ const HeaderBar: React.FC<HeaderBarProps> = ({
           </Pressable>
         );
       })()}
+
+      {/* Utility Dropdown — triggered by hamburger icon */}
+      <Modal
+        visible={dropdownVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDropdownVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.dropdownOverlay}
+          activeOpacity={1}
+          onPress={() => setDropdownVisible(false)}
+        >
+          <View style={styles.dropdownMenu}>
+            {dropdownItems.map((item, idx) => (
+              <TouchableOpacity
+                key={item.id}
+                style={[
+                  styles.dropdownItem,
+                  idx < dropdownItems.length - 1 && {
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.border + '40',
+                  },
+                ]}
+                onPress={() => handleDropdownItem(item.id)}
+              >
+                <View style={{ marginRight: spacing.sm, width: 20, alignItems: 'center' }}>
+                  <item.icon />
+                </View>
+                <Text style={styles.dropdownItemText}>{item.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 };

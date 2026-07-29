@@ -22,7 +22,7 @@ export type RootStackParamList = {
 export type TabParamList = {
   DashboardTab: undefined;
   DAOTab: undefined;
-  MessagesTab: undefined;
+  SwapTab: undefined;
   SIDTab: undefined;
 };
 
@@ -38,9 +38,6 @@ export type DashboardStackParamList = {
   ExplorerSearch: { query?: string };
   OracleDashboard: undefined;
   NetworkTopology: undefined;
-  SovSwapHome: undefined;
-  SovSwapDaoDetail: { id: number };
-  SovSwapMarketDetail: { id: number };
 };
 
 export type IdentityStackParamList = {
@@ -70,10 +67,10 @@ export type DAOStackParamList = {
   TreasuryStatus: undefined;
 };
 
-export type MessagesStackParamList = {
-  MessagesMain: undefined;
-  Chat: { did: string };
-  NewChat: undefined;
+export type SovSwapStackParamList = {
+  SovSwapMain: undefined;
+  SovSwapDaoDetail: { id: number };
+  SovSwapMarketDetail: { id: number };
 };
 
 // Tab screen props
