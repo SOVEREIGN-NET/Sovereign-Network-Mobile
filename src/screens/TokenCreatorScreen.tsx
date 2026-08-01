@@ -24,7 +24,6 @@ import {
 } from '../components';
 import { colors, spacing, typography, borderRadius } from '../theme';
 import tokenService from '../services/TokenService';
-import assetService from '../services/AssetService';
 import domainService, {
   DOMAIN_REGISTRATION_FEE_SOV,
 } from '../services/DomainService';
@@ -141,7 +140,8 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
 
     try {
       const symbolUpper = sym.trim().toUpperCase();
-      const available = await assetService.checkSymbolAvailable(symbolUpper);
+      const result = await tokenService.checkSymbolAvailable(symbolUpper);
+      const available = result.available;
 
       setSymbolStatus({
         available,
@@ -231,7 +231,7 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
       for (let i = 0; i < MAX_POLLS; i++) {
         await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
         try {
-          const info = await assetService.getAsset(assetId);
+          const info = await tokenService.getAsset(assetId);
           if (info && info.asset_id) {
             confirmed = true;
             console.log(

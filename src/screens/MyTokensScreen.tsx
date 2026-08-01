@@ -18,7 +18,6 @@ import {
 import { colors, spacing, typography } from '../theme';
 import { useAuth } from '../hooks/useAuth';
 import tokenService from '../services/TokenService';
-import assetService from '../services/AssetService';
 import { atomsToDisplayLocale } from '../utils/tokenUnits';
 
 // Storage keys
@@ -69,9 +68,9 @@ const MyTokensScreen = ({ navigation }: any) => {
 
       console.log('[MyTokensScreen] Loading assets for:', hexAddress);
 
-      // 1. Portfolio balances (assets API first; soft-fallback inside AssetService)
+      // 1. Portfolio balances (assets API first; soft-fallback inside TokenService)
       try {
-        const balances = await assetService.getBalancesForAddress(hexAddress);
+        const balances = await tokenService.getBalancesForAddress(hexAddress);
         if (balances && balances.length > 0) {
           balances.forEach(token => {
             const id = (token.asset_id || token.token_id || '').toString();
@@ -94,9 +93,9 @@ const MyTokensScreen = ({ navigation }: any) => {
         console.warn('[MyTokensScreen] Failed to load asset balances:', error);
       }
 
-      // 2. Catalog discovery (ticker-free — no BUBL hardcode)
+      // 2. Catalog discovery
       try {
-        const catalog = await assetService.listAssets();
+        const catalog = await tokenService.listAssets();
         for (const asset of catalog) {
           if (!tokenMap.has(asset.asset_id)) {
             const decimals = asset.decimals ?? 18;
@@ -145,7 +144,7 @@ const MyTokensScreen = ({ navigation }: any) => {
         for (const tokenId of trackedTokenIds) {
           if (!tokenMap.has(tokenId)) {
             try {
-              const asset = await assetService.getAsset(tokenId);
+              const asset = await tokenService.getAsset(tokenId);
               const decimals = asset.decimals ?? 18;
               let balanceDisplay: string | null | undefined = undefined;
               try {
