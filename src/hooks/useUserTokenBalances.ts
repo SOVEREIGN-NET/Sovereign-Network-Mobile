@@ -2,14 +2,12 @@ import { useMemo } from 'react';
 import { useAuth } from './useAuth';
 import { useAsyncData } from './useAsyncData';
 import { useTokenRegistry } from './useTokenRegistry';
-import tokenService, { resolveAssetId } from '../services/TokenService';
+import tokenService from '../services/TokenService';
 import { TokenBalanceResponse, TokenListItem } from '../types/token';
 import { atomsToDisplayLocale } from '../utils/tokenUnits';
 
 export interface TokenDisplay {
   token_id: string;
-  /** Same hex as token_id when dual-written (SA-8). */
-  asset_id?: string;
   symbol: string;
   name: string;
   /** Null when the node didn't provide decimals — token is in error state. */
@@ -40,13 +38,11 @@ const normalizeIdentityId = (identityId?: string | null): string | null => {
 };
 
 /**
- * Merge the chain-wide asset registry with per-address balances.
+ * Merge the chain-wide token registry with per-address balances.
  *
- * Every asset known to the chain produces a display entry; balance is 0 when
+ * Every token known to the chain produces a display entry; balance is 0 when
  * the address holds none. Caller decides whether to filter (e.g. exclude SOV
  * from the custom-tokens tab).
- *
- * Keys use {@link resolveAssetId} so dual-write payloads never lose a row.
  */
 const mergeRegistryWithBalances = (
   registry: TokenListItem[],
@@ -54,7 +50,7 @@ const mergeRegistryWithBalances = (
 ): TokenDisplay[] => {
   const balanceMap = new Map<string, TokenBalanceResponse>();
   (balances ?? []).forEach(b => {
-    const id = resolveAssetId(b);
+    const id = b.token_id;
     if (id) balanceMap.set(id, b);
   });
 
@@ -71,7 +67,6 @@ const mergeRegistryWithBalances = (
       );
       return {
         token_id,
-        asset_id: token_id,
         symbol,
         name,
         decimals: null,
@@ -82,7 +77,6 @@ const mergeRegistryWithBalances = (
     }
     return {
       token_id,
-      asset_id: token_id,
       symbol,
       name,
       decimals: decimalsRaw,
@@ -92,7 +86,7 @@ const mergeRegistryWithBalances = (
   };
 
   const merged: TokenDisplay[] = registry.map(item => {
-    const id = resolveAssetId(item);
+    const id = item.token_id;
     const match = balanceMap.get(id);
     const atomicBalance = match?.balance ?? '0';
     const decimalsRaw = item.decimals ?? match?.decimals;
@@ -102,9 +96,9 @@ const mergeRegistryWithBalances = (
   // Any balance entry not already in the registry (stale cache, new launch)
   // still gets rendered.
   (balances ?? []).forEach(b => {
-    const id = resolveAssetId(b);
+    const id = b.token_id;
     if (!id) return;
-    if (!registry.some(t => resolveAssetId(t) === id)) {
+    if (!registry.some(t => t.token_id === id)) {
       merged.push(
         buildDisplay(id, b.symbol, b.name, b.decimals, b.balance ?? '0'),
       );

@@ -65,4 +65,3 @@ export type {
   TokenResponse,
 } from './token';
 export * from './grants';
-export { resolveAssetId } from './token';

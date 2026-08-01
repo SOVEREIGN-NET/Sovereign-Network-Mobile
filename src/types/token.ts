@@ -1,25 +1,10 @@
 /**
  * Token / asset operations — type definitions
  *
- * SA-8: discovery & portfolio reads use `/api/v1/assets/*`. Mutation paths
- * (mint / transfer / nonce / burn) stay on `/api/v1/token/*` until their own
- * migration. Backend dual-writes `token_id` and `asset_id` (same hex) on
- * balance/list-shaped payloads — always resolve via {@link resolveAssetId}.
+ * All token operations use `/api/v1/token/*` endpoints. The SA-8 dual-write
+ * migration (`asset_id` alongside `token_id`) has been fully reverted — all
+ * payloads use `token_id` exclusively.
  */
-
-// ============ ID HELPERS (SA-8 dual-write) ============
-
-/**
- * Prefer `asset_id` when present, fall back to `token_id` for older nodes.
- * Never assume only one field name — that was the null-balance bug class.
- */
-export function resolveAssetId(obj: {
-  asset_id?: string | null;
-  token_id?: string | null;
-}): string {
-  const id = (obj.asset_id || obj.token_id || '').trim();
-  return id;
-}
 
 // ============ CREATE TOKEN ============
 
@@ -35,8 +20,6 @@ export interface TokenCreateRequest {
 export interface TokenCreateResponse {
   success: boolean;
   token_id: string;
-  /** Dual-write of token_id (SA-8). Prefer via {@link resolveAssetId}. */
-  asset_id?: string;
   name: string;
   symbol: string;
   initial_supply: string;
@@ -90,7 +73,7 @@ export interface SovTransferRequest {
   to_wallet_id: string; // 64 hex chars (32 bytes)
   amount: string | number; // Atomic units string
   nonce?: number; // Optional: fetch from /api/v1/token/nonce/{token_id}/{wallet_id}
-  token_id: string; // SOV id from balances/registry (asset_id ?? token_id)
+  token_id: string; // SOV id from balances/registry
 }
 
 export interface SovTransferResponse {
@@ -108,8 +91,6 @@ export interface SovTransferResponse {
 
 export interface TokenInfoResponse {
   token_id: string;
-  /** Dual-write of token_id (SA-8). Prefer via {@link resolveAssetId}. */
-  asset_id?: string;
   name: string;
   symbol: string;
   decimals: number;
@@ -124,8 +105,6 @@ export interface TokenInfoResponse {
 
 export interface TokenBalanceResponse {
   token_id: string;
-  /** Dual-write of token_id (SA-8). Prefer via {@link resolveAssetId}. */
-  asset_id?: string;
   balance: string;
   decimals: number;
   symbol: string;
@@ -150,8 +129,6 @@ export interface TokenBurnResponse {
 
 export interface TokenListItem {
   token_id: string;
-  /** Dual-write of token_id (SA-8). Prefer via {@link resolveAssetId}. */
-  asset_id?: string;
   name: string;
   symbol: string;
   decimals: number;

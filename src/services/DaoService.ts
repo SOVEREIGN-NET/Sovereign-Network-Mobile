@@ -12,7 +12,6 @@
  */
 import { WELFARE_DAOS, type WelfareDaoId } from '../constants';
 import { resolveTokenBySymbol } from '../hooks/useTokenRegistry';
-import { resolveAssetId } from '../types/token';
 import { nativeIdentityProvisioning } from './NativeIdentityProvisioning';
 import { quicRequest } from './quic';
 import tokenService from './TokenService';
@@ -67,11 +66,10 @@ class DaoService {
       throw new Error('stakerWalletId must be a 64-char hex string (32 bytes)');
     }
 
-    // 1. Resolve SOV asset id (needed only for the nonce lookup — the FFI
+    // 1. Resolve SOV token id (needed only for the nonce lookup — the FFI
     //    itself doesn't take a token_id, DAO stake always moves SOV).
-    //    Prefer asset_id, fall back to token_id (SA-8 dual-write).
     const sovToken = await resolveTokenBySymbol('SOV');
-    const sovId = sovToken ? resolveAssetId(sovToken) : '';
+    const sovId = sovToken ? sovToken.token_id : '';
     if (!sovId) {
       throw new Error('SOV token_id not available from registry');
     }

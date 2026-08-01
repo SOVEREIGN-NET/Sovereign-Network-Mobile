@@ -1,14 +1,9 @@
 /**
  * Token / Asset Service
  *
- * Discovery & portfolio reads (SA-8) prefer `/api/v1/assets/*`, with fallback
- * to legacy `/api/v1/token/*` for nodes that have not rolled the assets bulk
- * routes yet. Mutations (mint / transfer / nonce / burn / create) stay on
- * `/api/v1/token/*` until their own migration (create → assets/launch needs
- * a native AssetLaunch signer — not available yet).
- *
- * Balance and list items dual-write `token_id` + `asset_id`; always resolve
- * via {@link resolveAssetId}.
+ * All token operations use `/api/v1/token/*` endpoints. The SA-8 dual-write
+ * migration (`asset_id` alongside `token_id`) has been fully reverted — all
+ * payloads use `token_id` exclusively.
  */
 
 import { quicRequest, publicQuicRequest } from './quic';
@@ -31,6 +26,7 @@ import type {
   SovTransferResponse,
   TokenInfoResponse,
   TokenBalanceResponse,
+  TokenListItem,
   TokenListResponse,
 } from '../types/token';
 
@@ -102,9 +98,8 @@ const parseAtomsOrNull = (v: unknown): string | null => {
   return parseAtoms(v);
 };
 
-/** Raw balance payload from either assets or legacy token endpoints. */
+/** Raw balance payload from token endpoints. */
 type RawBalance = {
-  asset_id?: string;
   token_id?: string;
   balance?: unknown;
   decimals?: number;
@@ -113,9 +108,8 @@ type RawBalance = {
   is_creator?: boolean;
 };
 
-/** Raw list item from GET /assets or GET /token/list. */
+/** Raw list item from GET /token/list. */
 type RawListItem = {
-  asset_id?: string;
   token_id?: string;
   name?: string;
   symbol?: string;
@@ -123,9 +117,8 @@ type RawListItem = {
   total_supply?: unknown;
 };
 
-/** Raw detail from GET /assets/{id} or GET /token/{id}. */
+/** Raw detail from GET /token/{id}. */
 type RawTokenInfo = {
-  asset_id?: string;
   token_id?: string;
   name?: string;
   symbol?: string;
@@ -140,10 +133,9 @@ type RawTokenInfo = {
 };
 
 const normalizeBalance = (b: RawBalance): TokenBalanceResponse => {
-  const id = resolveAssetId(b);
+  const id = (b.token_id || '').trim();
   return {
     token_id: id,
-    asset_id: id || undefined,
     balance: parseAtoms(b.balance),
     decimals: b.decimals as number,
     symbol: b.symbol ?? '',
@@ -153,10 +145,9 @@ const normalizeBalance = (b: RawBalance): TokenBalanceResponse => {
 };
 
 const normalizeListItem = (t: RawListItem): TokenListItem => {
-  const id = resolveAssetId(t);
+  const id = (t.token_id || '').trim();
   return {
     token_id: id,
-    asset_id: id || undefined,
     name: t.name ?? '',
     symbol: t.symbol ?? '',
     decimals: t.decimals as number,
@@ -165,11 +156,10 @@ const normalizeListItem = (t: RawListItem): TokenListItem => {
 };
 
 const normalizeTokenInfo = (t: RawTokenInfo): TokenInfoResponse => {
-  const id = resolveAssetId(t);
+  const id = (t.token_id || '').trim();
   const height = t.created_at_block ?? t.launched_at_height ?? 0;
   return {
     token_id: id,
-    asset_id: id || undefined,
     name: t.name ?? '',
     symbol: t.symbol ?? '',
     decimals: t.decimals as number,
@@ -182,11 +172,9 @@ const normalizeTokenInfo = (t: RawTokenInfo): TokenInfoResponse => {
 };
 
 const normalizeCreateResponse = (data: TokenCreateResponse): TokenCreateResponse => {
-  const id = resolveAssetId(data);
   return {
     ...data,
-    token_id: id || data.token_id,
-    asset_id: id || data.asset_id,
+    token_id: (data.token_id || '').trim(),
   };
 };
 
@@ -617,4 +605,4 @@ class TokenService {
 
 const tokenServiceInstance = new TokenService();
 export default tokenServiceInstance;
-export { TokenService, resolveAssetId };
+export { TokenService };
