@@ -13,7 +13,6 @@ import {
 } from '../hooks/useTrendingDapps';
 import {
   ActivityDot,
-  ArrowIcon,
   Badge,
   Button,
   Card,
@@ -26,7 +25,6 @@ import {
   SideDrawer,
   Text,
 } from '../components';
-import type { ArrowDirection } from '../components';
 import { useTranslation } from '../i18n';
 import { borderRadius, colors, spacing, typography } from '../theme';
 import SShieldLogo from '../components/atoms/Logo';
@@ -37,10 +35,10 @@ const getTrendColor = (trend: TokenData['trend']) => {
   return colors.text_secondary;
 };
 
-const getTrendDirection = (trend: TokenData['trend']): ArrowDirection => {
-  if (trend === 'up') return 'up';
-  if (trend === 'down') return 'down';
-  return 'right';
+const getTrendArrow = (trend: TokenData['trend']) => {
+  if (trend === 'up') return '▲';
+  if (trend === 'down') return '▼';
+  return '•';
 };
 
 const NOTICE_STYLE: Record<
@@ -226,7 +224,7 @@ const DashboardScreen: React.FC<any> = ({ navigation }) => {
               borderRadius: 18,
             }}
           >
-            <ArrowIcon size={16} color={colors.text_primary} direction="right" />
+            <Text style={{ fontSize: 16, color: colors.text_primary }}>→</Text>
           </Button>
         </View>
 
@@ -333,7 +331,7 @@ const DashboardScreen: React.FC<any> = ({ navigation }) => {
                   Accounts, transactions, validators
                 </Text>
               </Column>
-              <ArrowIcon size={18} color={colors.text_secondary} direction="right" style={{ opacity: 0.5 }} />
+              <Text style={{ fontSize: 18, color: colors.text_secondary, opacity: 0.5 }}>→</Text>
             </Row>
           </Card>
         </Pressable>
@@ -414,11 +412,16 @@ const DashboardScreen: React.FC<any> = ({ navigation }) => {
                             transform: [{ scale: token.arrowScale }],
                           }}
                         >
-                          <ArrowIcon
-                            size={12}
-                            color={trendColor}
-                            direction={getTrendDirection(token.trend)}
-                          />
+                          <Text
+                            variant="caption"
+                            style={{
+                              fontSize: 12,
+                              color: trendColor,
+                              fontWeight: '700',
+                            }}
+                          >
+                            {getTrendArrow(token.trend)}
+                          </Text>
                         </Animated.View>
                         <Text
                           variant="caption"

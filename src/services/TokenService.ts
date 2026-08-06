@@ -18,21 +18,20 @@ import assetService, {
   type AssetLaunchRequest,
   type AssetLaunchResponse,
 } from './AssetService';
-import {
-  resolveAssetId,
-  type TokenCreateRequest,
-  type TokenCreateResponse,
-  type TokenMintRequest,
-  type TokenMintResponse,
-  type TokenTransferRequest,
-  type TokenTransferResponse,
-  type TokenBurnRequest,
-  type TokenBurnResponse,
-  type SovTransferRequest,
-  type SovTransferResponse,
-  type TokenInfoResponse,
-  type TokenBalanceResponse,
-  type TokenListResponse,
+import type {
+  TokenCreateRequest,
+  TokenCreateResponse,
+  TokenMintRequest,
+  TokenMintResponse,
+  TokenTransferRequest,
+  TokenTransferResponse,
+  TokenBurnRequest,
+  TokenBurnResponse,
+  SovTransferRequest,
+  SovTransferResponse,
+  TokenInfoResponse,
+  TokenBalanceResponse,
+  TokenListResponse,
 } from '../types/token';
 
 /**
