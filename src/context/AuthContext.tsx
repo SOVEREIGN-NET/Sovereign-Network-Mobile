@@ -85,8 +85,9 @@ export function getUseMockService(): boolean {
 /**
  * Set feature flag state (called from Developer Settings)
  */
-export function setUseMockService(value: boolean): void {
-  const enforcedValue = __DEV__ ? value : false;
+export function setUseMockService(_value: boolean): void {
+  // Mock mode is disabled across all builds.
+  const enforcedValue = false;
   if (cachedUseMockService !== enforcedValue) {
     cachedUseMockService = enforcedValue;
     storage.removeItem('zhtp_use_mock_service').catch(err =>
