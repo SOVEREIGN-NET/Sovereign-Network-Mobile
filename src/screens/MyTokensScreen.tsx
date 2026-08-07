@@ -46,6 +46,171 @@ const formatAtoms = (
   return atomsToDisplayLocale(String(atoms), decimals);
 };
 
+// ─── Helpers extracted for lower cognitive complexity ────────────────────────
+
+const loadPortfolioBalances = async (
+  hexAddress: string,
+  tokenMap: Map<string, TokenWithInfo>,
+  allTokens: TokenWithInfo[],
+): Promise<void> => {
+  try {
+    const balances = await tokenService.getBalancesForAddress(hexAddress);
+    if (balances && balances.length > 0) {
+      balances.forEach(token => {
+        const id = (token.asset_id || token.token_id || '').toString();
+        if (!id) {
+          return;
+        }
+        const tokenInfo: TokenWithInfo = {
+          token_id: id,
+          name: token.name || 'Unknown',
+          symbol: token.symbol || 'Token',
+          totalSupplyDisplay: formatAtoms(token.total_supply, token.decimals),
+          balanceDisplay: formatAtoms(token.balance, token.decimals),
+          share_link: `zhtp://asset/${id}`,
+        };
+        tokenMap.set(id, tokenInfo);
+        allTokens.push(tokenInfo);
+      });
+    }
+  } catch (error) {
+    console.warn('[MyTokensScreen] Failed to load asset balances:', error);
+  }
+};
+
+const loadCatalogAssets = async (
+  tokenMap: Map<string, TokenWithInfo>,
+  allTokens: TokenWithInfo[],
+): Promise<void> => {
+  try {
+    const catalog = await tokenService.listAssets();
+    for (const asset of catalog) {
+      if (!tokenMap.has(asset.asset_id)) {
+        const decimals = asset.decimals ?? 18;
+        const tokenInfo: TokenWithInfo = {
+          token_id: asset.asset_id,
+          name: asset.name || 'Unknown',
+          symbol: asset.symbol || 'Token',
+          totalSupplyDisplay: formatAtoms(asset.total_supply, decimals),
+          balanceDisplay: undefined,
+          dao_class: asset.dao_class,
+          share_link: asset.share_link || `zhtp://asset/${asset.asset_id}`,
+        };
+        tokenMap.set(asset.asset_id, tokenInfo);
+        allTokens.push(tokenInfo);
+      } else {
+        const existing = tokenMap.get(asset.asset_id)!;
+        existing.dao_class = asset.dao_class || existing.dao_class;
+        existing.share_link =
+          asset.share_link || existing.share_link || `zhtp://asset/${asset.asset_id}`;
+      }
+    }
+  } catch (error) {
+    console.warn('[MyTokensScreen] Failed to load asset catalog:', error);
+  }
+};
+
+const fetchBalanceForToken = async (
+  tokenId: string,
+  hexAddress: string,
+  decimals: number,
+): Promise<string | null | undefined> => {
+  try {
+    const bal = await tokenService.getTokenBalance(tokenId, hexAddress);
+    if (bal?.balance != null) {
+      return formatAtoms(bal.balance, bal.decimals ?? decimals);
+    }
+  } catch {
+    // optional balance
+  }
+  return undefined;
+};
+
+const fetchTrackedTokenInfo = async (
+  tokenId: string,
+  hexAddress: string,
+): Promise<TokenWithInfo | null> => {
+  try {
+    const asset = await tokenService.getAsset(tokenId);
+    const decimals = asset.decimals ?? 18;
+    const balanceDisplay = await fetchBalanceForToken(tokenId, hexAddress, decimals);
+    return {
+      token_id: tokenId,
+      name: asset.name || 'Unknown',
+      symbol: asset.symbol || 'Token',
+      totalSupplyDisplay: formatAtoms(asset.total_supply, decimals),
+      balanceDisplay,
+      dao_class: asset.dao_class,
+      share_link: asset.share_link || `zhtp://asset/${tokenId}`,
+    };
+  } catch {
+    // fallback to getTokenInfo
+  }
+
+  try {
+    const tokenInfo = await tokenService.getTokenInfo(tokenId);
+    let balanceDisplay: string | null = '0';
+    try {
+      const bal = await tokenService.getTokenBalance(tokenId, hexAddress);
+      if (bal?.balance != null) {
+        balanceDisplay = formatAtoms(bal.balance, tokenInfo.decimals);
+      }
+    } catch {
+      // keep zero
+    }
+    return {
+      token_id: tokenId,
+      name: tokenInfo.name || 'Unknown',
+      symbol: tokenInfo.symbol || 'Token',
+      totalSupplyDisplay: formatAtoms(tokenInfo.total_supply, tokenInfo.decimals),
+      balanceDisplay,
+    };
+  } catch (error) {
+    console.warn('[MyTokensScreen] Failed to get info for asset:', tokenId, error);
+    return null;
+  }
+};
+
+const loadTrackedTokens = async (
+  hexAddress: string,
+  tokenMap: Map<string, TokenWithInfo>,
+  allTokens: TokenWithInfo[],
+): Promise<void> => {
+  try {
+    let trackedTokenIds: string[] = [];
+    const trackedTokensJson = await AsyncStorage.getItem(TRACKED_TOKENS_KEY);
+    if (trackedTokensJson) {
+      trackedTokenIds = JSON.parse(trackedTokensJson);
+    } else {
+      const legacyCreatedTokensJson = await AsyncStorage.getItem(
+        LEGACY_CREATED_TOKENS_KEY,
+      );
+      if (legacyCreatedTokensJson) {
+        trackedTokenIds = JSON.parse(legacyCreatedTokensJson);
+        await AsyncStorage.setItem(
+          TRACKED_TOKENS_KEY,
+          JSON.stringify(trackedTokenIds),
+        );
+        await AsyncStorage.removeItem(LEGACY_CREATED_TOKENS_KEY);
+      }
+    }
+
+    for (const tokenId of trackedTokenIds) {
+      if (!tokenMap.has(tokenId)) {
+        const token = await fetchTrackedTokenInfo(tokenId, hexAddress);
+        if (token) {
+          tokenMap.set(token.token_id, token);
+          allTokens.push(token);
+        }
+      }
+    }
+  } catch (error) {
+    console.warn('[MyTokensScreen] Failed to load tracked tokens:', error);
+  }
+};
+
+// ─── Component ──────────────────────────────────────────────────────────────
+
 const MyTokensScreen = ({ navigation }: any) => {
   const { currentIdentity } = useAuth();
   const [tokens, setTokens] = useState<TokenWithInfo[]>([]);
@@ -69,141 +234,13 @@ const MyTokensScreen = ({ navigation }: any) => {
       console.log('[MyTokensScreen] Loading assets for:', hexAddress);
 
       // 1. Portfolio balances (assets API first; soft-fallback inside TokenService)
-      try {
-        const balances = await tokenService.getBalancesForAddress(hexAddress);
-        if (balances && balances.length > 0) {
-          balances.forEach(token => {
-            const id = (token.asset_id || token.token_id || '').toString();
-            if (!id) {
-              return;
-            }
-            const tokenInfo: TokenWithInfo = {
-              token_id: id,
-              name: token.name || 'Unknown',
-              symbol: token.symbol || 'Token',
-              totalSupplyDisplay: formatAtoms(token.total_supply, token.decimals),
-              balanceDisplay: formatAtoms(token.balance, token.decimals),
-              share_link: `zhtp://asset/${id}`,
-            };
-            tokenMap.set(id, tokenInfo);
-            allTokens.push(tokenInfo);
-          });
-        }
-      } catch (error) {
-        console.warn('[MyTokensScreen] Failed to load asset balances:', error);
-      }
+      await loadPortfolioBalances(hexAddress, tokenMap, allTokens);
 
       // 2. Catalog discovery
-      try {
-        const catalog = await tokenService.listAssets();
-        for (const asset of catalog) {
-          if (!tokenMap.has(asset.asset_id)) {
-            const decimals = asset.decimals ?? 18;
-            const tokenInfo: TokenWithInfo = {
-              token_id: asset.asset_id,
-              name: asset.name || 'Unknown',
-              symbol: asset.symbol || 'Token',
-              totalSupplyDisplay: formatAtoms(asset.total_supply, decimals),
-              balanceDisplay: undefined,
-              dao_class: asset.dao_class,
-              share_link: asset.share_link || `zhtp://asset/${asset.asset_id}`,
-            };
-            tokenMap.set(asset.asset_id, tokenInfo);
-            allTokens.push(tokenInfo);
-          } else {
-            const existing = tokenMap.get(asset.asset_id)!;
-            existing.dao_class = asset.dao_class || existing.dao_class;
-            existing.share_link =
-              asset.share_link || existing.share_link || `zhtp://asset/${asset.asset_id}`;
-          }
-        }
-      } catch (error) {
-        console.warn('[MyTokensScreen] Failed to load asset catalog:', error);
-      }
+      await loadCatalogAssets(tokenMap, allTokens);
 
       // 3. Tracked asset IDs (local Create New history)
-      try {
-        let trackedTokenIds: string[] = [];
-        const trackedTokensJson = await AsyncStorage.getItem(TRACKED_TOKENS_KEY);
-        if (trackedTokensJson) {
-          trackedTokenIds = JSON.parse(trackedTokensJson);
-        } else {
-          const legacyCreatedTokensJson = await AsyncStorage.getItem(
-            LEGACY_CREATED_TOKENS_KEY,
-          );
-          if (legacyCreatedTokensJson) {
-            trackedTokenIds = JSON.parse(legacyCreatedTokensJson);
-            await AsyncStorage.setItem(
-              TRACKED_TOKENS_KEY,
-              JSON.stringify(trackedTokenIds),
-            );
-            await AsyncStorage.removeItem(LEGACY_CREATED_TOKENS_KEY);
-          }
-        }
-
-        for (const tokenId of trackedTokenIds) {
-          if (!tokenMap.has(tokenId)) {
-            try {
-              const asset = await tokenService.getAsset(tokenId);
-              const decimals = asset.decimals ?? 18;
-              let balanceDisplay: string | null | undefined = undefined;
-              try {
-                const bal = await tokenService.getTokenBalance(tokenId, hexAddress);
-                if (bal && bal.balance != null) {
-                  balanceDisplay = formatAtoms(bal.balance, bal.decimals ?? decimals);
-                }
-              } catch {
-                // optional balance
-              }
-              const resolvedId = resolveAssetId(tokenInfo) || tokenId;
-              const token: TokenWithInfo = {
-                token_id: tokenId,
-                name: asset.name || 'Unknown',
-                symbol: asset.symbol || 'Token',
-                totalSupplyDisplay: formatAtoms(asset.total_supply, decimals),
-                balanceDisplay,
-                dao_class: asset.dao_class,
-                share_link: asset.share_link || `zhtp://asset/${tokenId}`,
-              };
-              tokenMap.set(resolvedId, token);
-              allTokens.push(token);
-            } catch {
-              try {
-                const tokenInfo = await tokenService.getTokenInfo(tokenId);
-                let balanceDisplay: string | null = '0';
-                try {
-                  const bal = await tokenService.getTokenBalance(tokenId, hexAddress);
-                  if (bal && bal.balance != null) {
-                    balanceDisplay = formatAtoms(bal.balance, tokenInfo.decimals);
-                  }
-                } catch {
-                  // keep zero
-                }
-                const token: TokenWithInfo = {
-                  token_id: tokenId,
-                  name: tokenInfo.name || 'Unknown',
-                  symbol: tokenInfo.symbol || 'Token',
-                  totalSupplyDisplay: formatAtoms(
-                    tokenInfo.total_supply,
-                    tokenInfo.decimals,
-                  ),
-                  balanceDisplay,
-                };
-                tokenMap.set(tokenId, token);
-                allTokens.push(token);
-              } catch (error) {
-                console.warn(
-                  '[MyTokensScreen] Failed to get info for asset:',
-                  tokenId,
-                  error,
-                );
-              }
-            }
-          }
-        }
-      } catch (error) {
-        console.warn('[MyTokensScreen] Failed to load tracked tokens:', error);
-      }
+      await loadTrackedTokens(hexAddress, tokenMap, allTokens);
 
       setTokens(allTokens);
       console.log('[MyTokensScreen] Loaded', allTokens.length, 'tokens');
