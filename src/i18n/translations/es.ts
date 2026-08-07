@@ -168,7 +168,7 @@ export const es: Translation = {
       identityType: 'Tipo de identidad',
       selectType: 'Seleccionar tipo',
       types: {
-        citizen: 'Ciudadano (elegible para UBI)',
+        citizen: 'Ciudadano (elegible para UBS)',
         citizenDescription: 'Ciudadano individual con derecho a voto',
         organization: 'Organización',
         organizationDescription: 'Organización o colectivo',
@@ -362,7 +362,7 @@ export const es: Translation = {
     stats: {
       title: 'Estadísticas',
       votingPower: 'Poder de voto',
-      ubiEarned: 'UBI ganado',
+      ubiEarned: 'UBS ganado',
       wallets: 'Carteras',
     },
     logout: {
@@ -570,7 +570,7 @@ export const es: Translation = {
       copy: 'Copiar',
       sendZhtp: 'ENVIAR SOV',
       receiveZhtp: 'RECIBIR SOV',
-      claimUbi: 'RECLAMAR UBI',
+      claimUbi: 'RECLAMAR UBS',
       stakeZhtp: 'STAKE DE SOV',
     },
     wallets: {

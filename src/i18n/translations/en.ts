@@ -163,7 +163,7 @@ export const en = {
       identityType: 'Identity Type',
       selectType: 'Select Type',
       types: {
-        citizen: 'Citizen (UBI Eligible)',
+        citizen: 'Citizen (UBS Eligible)',
         citizenDescription: 'Individual citizen with voting rights',
         organization: 'Organization',
         organizationDescription: 'Organization or collective',
@@ -356,7 +356,7 @@ export const en = {
     stats: {
       title: 'Stats',
       votingPower: 'Voting Power',
-      ubiEarned: 'UBI Earned',
+      ubiEarned: 'UBS Earned',
       wallets: 'Wallets',
     },
     logout: {
@@ -564,7 +564,7 @@ export const en = {
       copy: 'Copy',
       sendZhtp: 'SEND SOV',
       receiveZhtp: 'RECEIVE SOV',
-      claimUbi: 'CLAIM UBI',
+      claimUbi: 'CLAIM UBS',
       stakeZhtp: 'STAKE SOV',
     },
     wallets: {

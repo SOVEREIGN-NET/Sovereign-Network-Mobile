@@ -107,7 +107,7 @@ const DashboardStack = () => {
         name="ClaimUBI"
         component={ClaimUBIScreen}
         options={{
-          title: 'Claim UBI',
+          title: 'Claim UBS',
           headerBackTitle: 'Back',
         }}
       />

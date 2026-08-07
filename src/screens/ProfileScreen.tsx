@@ -68,7 +68,7 @@ const ProfileScreen = ({ navigation }: any) => {
   // Keep hook order stable without triggering any network requests.
   useAsyncData(async () => null, [currentIdentity?.did]);
 
-  // Fetch UBI data for stats
+  // Fetch UBS data for stats
   const { data: ubiData } = useAsyncData(async () => {
     if (!currentIdentity?.did) {
       return null;

@@ -99,7 +99,7 @@ const resolveTxDecimals = (
 };
 
 const FIXED_TAB_PANEL_HEIGHT = 320;
-const CORE_SYMBOLS = new Set(['SOV', 'UBI', 'SAVINGS']);
+const CORE_SYMBOLS = new Set(['SOV', 'UBS', 'SAVINGS']);
 
 // ---------------------------------------------------------------------------
 // WalletOptionsSheet: bottom-anchored settings list for the wallet card.
@@ -639,7 +639,7 @@ const SIDScreen = ({ navigation, route }: any) => {
   }, [tokens]);
 
   // Ordered balance cards for the swipeable wallet carousel:
-  // SOV first, CBE second, then wallet-type cards (Savings, UBI),
+  // SOV first, CBE second, then wallet-type cards (Savings, UBS),
   // then remaining tokens alphabetical. All shown even at zero balance.
   const balanceCards = useMemo(() => {
     const rank = (symbol: string) => {
@@ -647,15 +647,15 @@ const SIDScreen = ({ navigation, route }: any) => {
       if (s === 'SOV') return 0;
       if (s === 'CBE') return 1;
       if (s === 'SAVINGS') return 3;
-      if (s === 'UBI') return 4;
+      if (s === 'UBS') return 4;
       return 2;
     };
 
-    // Build wallet-type cards for Savings and UBI from the wallet list.
+    // Build wallet-type cards for Savings and UBS from the wallet list.
     const walletCards: typeof tokens = (wallets ?? [])
       .filter(w => {
         const t = (w.wallet_type || '').toLowerCase();
-        return t === 'savings' || t === 'ubi';
+        return t === 'savings' || t === 'ubs';
       })
       .map(w => ({
         token_id: `wallet:${w.id}`,
@@ -759,7 +759,7 @@ const SIDScreen = ({ navigation, route }: any) => {
     }, [refresh, refreshTokens, refreshActivity]),
   );
 
-  // UBI data from identity
+  // UBS data from identity
   const { data: ubiData } = useAsyncData(async () => {
     if (!currentIdentity?.did) {
       return null;
@@ -1113,7 +1113,7 @@ const SIDScreen = ({ navigation, route }: any) => {
                 // verification path for non-SOV wallet transfers isn't ready
                 // yet. Mirrors the in-screen lockout in SendTokensScreen.
                 const activeSymbol = (activeCardToken?.symbol || '').toUpperCase();
-                const isWalletCard = activeSymbol === 'SAVINGS' || activeSymbol === 'UBI';
+                const isWalletCard = activeSymbol === 'SAVINGS' || activeSymbol === 'UBS';
                 const sendDisabled =
                   isLoading ||
                   !nodeConnected ||
@@ -1155,7 +1155,7 @@ const SIDScreen = ({ navigation, route }: any) => {
 
               {(() => {
                 const activeSymbolR = (activeCardToken?.symbol || '').toUpperCase();
-                const isWalletCardR = activeSymbolR === 'SAVINGS' || activeSymbolR === 'UBI';
+                const isWalletCardR = activeSymbolR === 'SAVINGS' || activeSymbolR === 'UBS';
                 const receiveDisabled = isLoading || isWalletCardR;
                 return (
                   <TouchableOpacity
@@ -1636,7 +1636,7 @@ const SIDScreen = ({ navigation, route }: any) => {
               </View>
             </View>
 
-            {/* UBI Status Card */}
+            {/* UBS Status Card */}
             {ubiData && (
               <View style={{ paddingHorizontal: spacing.sm }}>
                 <Card
@@ -1657,7 +1657,7 @@ const SIDScreen = ({ navigation, route }: any) => {
                           color: colors.success,
                         }}
                       >
-                        Universal Basic Income
+                        Universal basic services
                       </Text>
                     </Row>
                     <Row style={{ alignItems: 'center', gap: spacing.sm }}>
@@ -1688,7 +1688,7 @@ const SIDScreen = ({ navigation, route }: any) => {
                         lineHeight: 16,
                       }}
                     >
-                      UBI is calculated as an equal per-citizen share of 45% of
+                      UBS is calculated as an equal per-citizen share of 45% of
                       all protocol transaction fees collected during the
                       distribution period.
                     </Text>
