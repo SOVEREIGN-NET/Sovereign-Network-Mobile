@@ -5,7 +5,6 @@
 
 import React, { useState } from 'react';
 import { View, ScrollView, TouchableOpacity, Alert } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Card,
@@ -19,10 +18,7 @@ import { colors, spacing, typography } from '../theme';
 import { useAuth } from '../hooks/useAuth';
 import tokenService from '../services/TokenService';
 import { atomsToDisplayLocale } from '../utils/tokenUnits';
-
-// Storage keys
-const TRACKED_TOKENS_KEY = 'sov:tracked_tokens';
-const LEGACY_CREATED_TOKENS_KEY = 'sov:created_tokens';
+import { loadTrackedTokenIds } from '../utils/trackedTokens';
 
 interface TokenWithInfo {
   token_id: string;
@@ -177,23 +173,7 @@ const loadTrackedTokens = async (
   allTokens: TokenWithInfo[],
 ): Promise<void> => {
   try {
-    let trackedTokenIds: string[] = [];
-    const trackedTokensJson = await AsyncStorage.getItem(TRACKED_TOKENS_KEY);
-    if (trackedTokensJson) {
-      trackedTokenIds = JSON.parse(trackedTokensJson);
-    } else {
-      const legacyCreatedTokensJson = await AsyncStorage.getItem(
-        LEGACY_CREATED_TOKENS_KEY,
-      );
-      if (legacyCreatedTokensJson) {
-        trackedTokenIds = JSON.parse(legacyCreatedTokensJson);
-        await AsyncStorage.setItem(
-          TRACKED_TOKENS_KEY,
-          JSON.stringify(trackedTokenIds),
-        );
-        await AsyncStorage.removeItem(LEGACY_CREATED_TOKENS_KEY);
-      }
-    }
+    const trackedTokenIds = await loadTrackedTokenIds();
 
     for (const tokenId of trackedTokenIds) {
       if (!tokenMap.has(tokenId)) {

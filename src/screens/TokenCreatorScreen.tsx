@@ -13,7 +13,6 @@ import {
   Platform,
   Alert,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -30,10 +29,7 @@ import domainService, {
 import { useAuth } from '../hooks/useAuth';
 import { useWalletList } from '../hooks/useWalletList';
 import { TokenCreateRequest } from '../types/token';
-
-// Storage keys
-const TRACKED_TOKENS_KEY = 'sov:tracked_tokens';
-const LEGACY_CREATED_TOKENS_KEY = 'sov:created_tokens';
+import { saveTrackedTokenId } from '../utils/trackedTokens';
 
 interface CreateFormErrors {
   name?: string;
@@ -53,36 +49,6 @@ interface TokenCreatorScreenProps {
 }
 
 // ─── Helpers extracted for lower cognitive complexity ────────────────────────
-
-const saveTrackedAsset = async (assetId: string): Promise<void> => {
-  try {
-    const trackedTokensJson = await AsyncStorage.getItem(TRACKED_TOKENS_KEY);
-    let trackedTokens: string[] = trackedTokensJson
-      ? JSON.parse(trackedTokensJson)
-      : [];
-
-    if (trackedTokens.length === 0) {
-      const legacyCreatedTokensJson = await AsyncStorage.getItem(
-        LEGACY_CREATED_TOKENS_KEY,
-      );
-      if (legacyCreatedTokensJson) {
-        trackedTokens = JSON.parse(legacyCreatedTokensJson);
-      }
-    }
-
-    if (assetId && !trackedTokens.includes(assetId)) {
-      trackedTokens.push(assetId);
-      await AsyncStorage.setItem(
-        TRACKED_TOKENS_KEY,
-        JSON.stringify(trackedTokens),
-      );
-      await AsyncStorage.removeItem(LEGACY_CREATED_TOKENS_KEY);
-      console.log('[TokenCreatorScreen] Saved tracked asset_id:', assetId);
-    }
-  } catch (storageError) {
-    console.warn('[TokenCreatorScreen] Failed to save asset_id to storage:', storageError);
-  }
-};
 
 const pollForAssetConfirmation = async (assetId: string): Promise<boolean> => {
   const MAX_POLLS = 30;
@@ -308,7 +274,7 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
       const shareLink = `zhtp://asset/${assetId}`;
 
       // Save asset_id to tracked storage (with legacy-key migration)
-      await saveTrackedAsset(assetId);
+      await saveTrackedTokenId(assetId);
 
       setStatus({
         type: 'success',
