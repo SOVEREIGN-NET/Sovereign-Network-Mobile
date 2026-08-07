@@ -252,6 +252,29 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
     }
   };
 
+  // M4: optional domain claim is a separate tx. Failure must not undo launch.
+  const offerDomainClaim = (assetId: string): Promise<void> =>
+    new Promise(resolve => {
+      Alert.alert(
+        'Claim .sov domain?',
+        `Launch succeeded.\nasset_id: ${assetId}\n\nDomain is optional (${DOMAIN_REGISTRATION_FEE_SOV} SOV). Skip anytime — launch stays valid.`,
+        [
+          {
+            text: 'Skip',
+            style: 'cancel',
+            onPress: () => resolve(),
+          },
+          {
+            text: 'Claim domain',
+            onPress: async () => {
+              await registerDomainForAsset(assetId);
+              resolve();
+            },
+          },
+        ],
+      );
+    });
+
   // Handle token creation
   const handleCreate = async () => {
     if (!validateForm()) {
@@ -302,29 +325,7 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
           : `Submitted. asset_id: ${assetId}\n${shareLink}`,
       });
 
-      // M4: optional domain claim is a separate tx. Failure must not undo launch.
-      const offerDomainClaim = (): Promise<void> =>
-        new Promise(resolve => {
-          Alert.alert(
-            'Claim .sov domain?',
-            `Launch succeeded.\nasset_id: ${assetId}\n\nDomain is optional (${DOMAIN_REGISTRATION_FEE_SOV} SOV). Skip anytime — launch stays valid.`,
-            [
-              {
-                text: 'Skip',
-                style: 'cancel',
-                onPress: () => resolve(),
-              },
-              {
-                text: 'Claim domain',
-                onPress: () => {
-                  void registerDomainForAsset(assetId).then(() => resolve());
-                },
-              },
-            ],
-          );
-        });
-
-      await offerDomainClaim();
+      await offerDomainClaim(assetId);
 
       setName('');
       setSymbol('');
