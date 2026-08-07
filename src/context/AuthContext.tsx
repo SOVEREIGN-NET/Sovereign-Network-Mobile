@@ -4,7 +4,7 @@
  */
 
 import React, { createContext, useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { AppState, type AppStateStatus, Platform, NativeModules } from 'react-native';
+import { Platform, NativeModules } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeStorage } from '../services/NativeStorage';
 import SecureIdentityStorage from '../services/SecureIdentityStorage';
@@ -20,23 +20,9 @@ import {
   claimUsername as claimUsernameOnChain,
   fetchIdentityRecord,
 } from '../services/RealAuthService';
-import { publishKyberKeyBestEffort } from '../services/KyberKeyService';
-import {
-  ingestEnvelopes,
-  receivePending,
-  resumeInboundOnForeground,
-  setSelfDid as setMessagingSelfDid,
-  stopInboundSubscription,
-} from '../services/MessagingService';
 import {
   bindIdentity as bindQuicIdentity,
 } from '../services/QuicSessionManager';
-import { isNativeQuicSessionAvailable } from '../services/NativeQuicSession';
-import { resubscribeIfOptedIn } from '../services/NotificationsService';
-import {
-  fireDailyCheckin,
-  fireWelcomeClaim,
-} from '../services/RewardsService';
 import {
   opaqueLogin,
   opaqueRegisterBegin,
@@ -405,14 +391,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           // reliably commits IdentityUpdate transactions. Right now
           // the chain on g1 is stalled, so a single publish during
           // recovery sits in mempool and never persists to
-          // identity_registry. Re-firing on every cold-start keeps
-          // the server's in-memory state warm enough that
-          // /msg/session/init can resolve our kyber_pk between
-          // sessions. Costs one auth'd POST per launch — drop this
-          // call (and the matching one in signIn below) once the
-          // chain advances past height 898 and the original publish
-          // commits.
-          void publishKyberKeyBestEffort('rotate');
+          // No-op: identity is restored from storage.
         }
       } catch (err) {
         console.error('Failed to restore cached identity:', err);
@@ -495,14 +474,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         setCurrentIdentity(hydrated);
         identity = hydrated;
       }
-
-      // TODO(messaging-chain-stall): see matching comment in the
-      // bootstrap effect above. Republish kyber_pk on every sign-in
-      // to keep messaging working while the chain is stalled at
-      // height 898 and the original publish from recovery sits in
-      // mempool. Remove once the chain advances and the registry
-      // entry persists across sessions.
-      void publishKyberKeyBestEffort('rotate');
 
       return identity;
     } catch (err: any) {
@@ -641,15 +612,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         }
       }
 
-      // Publish the freshly-derived Kyber pk on-chain. Has to fire
-      // here (not inside RealAuthService.recoverWithSeed) because the
-      // /update-kyber-key call is auth'd — the identity_id cache it
-      // depends on isn't populated until SecureIdentityStorage.setIdentity
-      // above has resolved AND the handle store has the matching
-      // Identity. Best-effort: failure logs a warning and doesn't
-      // block the recovery flow.
-      void publishKyberKeyBestEffort('recover');
-
       // Pull the on-chain display_name. Recovery from seed restores
       // crypto only — the username lives in the chain registry, so
       // we fetch it explicitly and update + persist if it differs.
@@ -723,13 +685,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
             // Non-fatal - continue anyway
           }
         }
-
-      // Publish the Kyber pk on-chain — this hook covers the
-      // create-identity path (post-seed-confirmation, which lands here
-      // via the seed-phrase confirmation screen). Sign-in calls
-      // SecureIdentityStorage.setIdentity directly and skips this
-      // function, so it won't fire on every login. Best-effort.
-      void publishKyberKeyBestEffort('register');
 
       // Hydrate display_name from the chain. For freshly-registered
       // identities the chain row has the name we just sent in the
@@ -1061,125 +1016,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     }
   }, [currentIdentity?.identityId]);
 
-  // ─── Messaging plumbing ──────────────────────────────────────────────
-  //
-  // The messaging service keeps a "live self DID" used by every
-  // REST call (session/init, send). It also hydrates the
-  // encrypted-at-rest store keyed by that DID. Wiring it here means
-  // the inbox is ready by the time the user opens the Bubl tab,
-  // and a sign-out properly tears the store down.
   useEffect(() => {
-    setMessagingSelfDid(currentIdentity?.did ?? null);
     bindQuicIdentity(currentIdentity?.did ?? null);
-  }, [currentIdentity?.did]);
-
-  // Defensive re-subscribe to release announcements. The notifications
-  // subscriber list is per-validator and not replicated, so a member
-  // who opted in on the Bubl tab can quietly fall off the list after a
-  // validator failover or a launch that lands on a different node.
-  // Firing here — once per identity activation, i.e. effectively once
-  // per launch — silently re-asserts the subscription if (and only if)
-  // this device previously opted in with the active DID. Idempotent,
-  // best-effort, never throws.
-  useEffect(() => {
-    void resubscribeIfOptedIn(currentIdentity?.did ?? null);
-  }, [currentIdentity?.did]);
-
-  // BUBL rewards — auto-fire the lifecycle claims. `welcome` runs once
-  // per launch on identity activation (the service backs off and
-  // retries, since a just-created identity may not be on-chain yet);
-  // `daily_checkin` runs on activation and on every foreground, with
-  // the service collapsing repeats within a UTC day. Both are
-  // best-effort and never throw — the rewards node is the authority.
-  useEffect(() => {
-    const did = currentIdentity?.did;
-    if (!did) return;
-    void fireWelcomeClaim(did);
-    void fireDailyCheckin(did);
-    const sub = AppState.addEventListener(
-      'change',
-      (next: AppStateStatus) => {
-        if (next === 'active') void fireDailyCheckin(did);
-      },
-    );
-    return () => sub.remove();
-  }, [currentIdentity?.did]);
-
-  // Server-push inbound stream — preferred path is long-lived
-  // `/msg/inbound` on the persistent QUIC session. When that open
-  // fails (known handshake/openFailed), MessagingService falls back
-  // to polling `/msg/receive` so clients stay in sync. AuthContext
-  // still owns the one-shot deposit drain on identity bind +
-  // foreground; live polling while a messaging screen is mounted
-  // lives in MessagingService.
-  //
-  // Lifecycle: open once when the identity is set. We deliberately
-  // do NOT close on background transitions — the server's
-  // `register_subscriber` overwrites prior subscribers, so a
-  // close-on-background / reopen-on-foreground cycle would race
-  // the new openInbound against the OS resuming us and produce a
-  // dead stream half the time. The QUIC connection survives short
-  // backgrounds; if iOS / Android actually tears it down, the
-  // reader thread will emit `QuicInboundClosed` and the
-  // MessagingService onClosed callback resets state so the next
-  // `startInboundSubscription` call reopens. The bridge layer in
-  // `MessagingService` coalesces concurrent calls.
-  //
-  // On foreground we still kick a one-shot `/msg/receive` drain
-  // in case something landed in the deposit store while we were
-  // away (the inbound stream couldn't deliver, server fell back
-  // to deposit). The drain is idempotent — `ingestEnvelopes`
-  // de-dupes by `(timestamp, sequence)` per sender.
-  useEffect(() => {
-    const did = currentIdentity?.did;
-    if (!did) return;
-
-    let cancelled = false;
-    const drainAndResume = (forceCycle: boolean) => {
-      if (cancelled) return;
-      void (async () => {
-        try {
-          const r = await receivePending();
-          if (r.count > 0) {
-            console.log(
-              '[AuthContext] one-shot deposit drain got',
-              r.count,
-              'envelopes',
-            );
-            await ingestEnvelopes(r.messages);
-          }
-        } catch (e) {
-          console.warn('[AuthContext] deposit drain failed:', e);
-        }
-        // Subscription itself is owned by messaging screens via
-        // `registerInboundConsumer` — AuthContext no longer kicks the
-        // persistent push stream on startup, so an unmounted messaging
-        // UI doesn't spam `getSession failed: openFailed` while the
-        // upstream handshake bug remains. Foreground transitions
-        // still resume any active consumer's subscription (force=true
-        // path) so a backgrounded chat keeps working.
-        if (!cancelled && isNativeQuicSessionAvailable && forceCycle) {
-          resumeInboundOnForeground();
-        }
-      })();
-    };
-
-    drainAndResume(false);
-    const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
-      // On foreground we drain the deposit store AND resume the push
-      // stream (if any consumer is registered) so we're not stuck on a
-      // phantom subscriber the OS tore down during suspension. The
-      // brief no-subscriber window between the cycle and the new
-      // register is covered by the drain above — anything that lands
-      // then sits in deposit.
-      if (next === 'active') drainAndResume(true);
-    });
-
-    return () => {
-      cancelled = true;
-      stopInboundSubscription();
-      sub.remove();
-    };
   }, [currentIdentity?.did]);
 
   // ─── Username claim ─────────────────────────────────────────────────
