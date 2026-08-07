@@ -1,23 +1,68 @@
 /**
  * Token / Asset Service
  *
- * Discovery & portfolio reads (SA-8) prefer `/api/v1/assets/*`, with fallback
- * to legacy `/api/v1/token/*` for nodes that have not rolled the assets bulk
- * routes yet. Mutations (mint / transfer / nonce / burn / create) stay on
- * `/api/v1/token/*` until their own migration (create → assets/launch needs
- * a native AssetLaunch signer — not available yet).
- *
- * Balance and list items dual-write `token_id` + `asset_id`; always resolve
- * via {@link resolveAssetId}.
+ * Discovery, portfolio reads, and asset launch via `/api/v1/assets/*`, with
+ * fallback to legacy `/api/v1/token/*` for nodes that have not rolled the
+ * assets bulk routes yet. Mutations (mint / transfer / nonce / burn / create)
+ * stay on `/api/v1/token/*`.
  */
 
 import { quicRequest, publicQuicRequest } from './quic';
 import { nativeIdentityProvisioning } from './NativeIdentityProvisioning';
 import { validateAtomsString } from '../utils/tokenUnits';
-import assetService, {
-  type AssetLaunchRequest,
-  type AssetLaunchResponse,
-} from './AssetService';
+
+/** blake3("SOV_DAO_TREASURY_V1") — default protocol treasury key_id at launch */
+const DEFAULT_DAO_TREASURY_KEY_ID_HEX =
+  '6adb0279d2af625f4d292bafe0fcfe3e2020436478b0f90d98adaf820cac1547';
+
+export interface AssetLaunchRequest {
+  name: string;
+  symbol: string;
+  /** Whole-token initial supply (UI units; converted to atoms via decimals) */
+  initialSupplyWhole: string | number;
+  decimals?: number;
+  /** 0 = FP, 1 = NP */
+  daoClass?: number;
+  burnBps?: number;
+  chainId?: number;
+  /** 64-char hex; defaults to protocol treasury derivation */
+  treasuryKeyIdHex?: string;
+  enforceDaoLaunchConstraints?: boolean;
+}
+
+export interface AssetLaunchResponse {
+  success: boolean;
+  asset_id: string;
+  share_link?: string;
+  name?: string;
+  symbol?: string;
+  creator_allocation?: string;
+  treasury_allocation?: string;
+  tx_status?: string;
+  /** Alias for tracked storage / legacy screens */
+  token_id?: string;
+}
+
+/** Split whole units × 10^decimals into u128 lo/hi (JS safe via BigInt). */
+function wholeSupplyToAtomsLoHi(
+  whole: string | number,
+  decimals: number,
+): { lo: string; hi: string } {
+  const wholeStr = String(whole).trim();
+  if (!/^\d+(\.\d+)?$/.test(wholeStr)) {
+    throw new Error('initial supply must be a non-negative number');
+  }
+  const [intPart, fracPart = ''] = wholeStr.split('.');
+  if (fracPart.length > decimals) {
+    throw new Error(`initial supply has more than ${decimals} decimal places`);
+  }
+  const fracPadded = fracPart.padEnd(decimals, '0');
+  const atoms = BigInt(intPart + fracPadded);
+  const mask = (1n << 64n) - 1n;
+  const lo = atoms & mask;
+  const hi = atoms >> 64n;
+  return { lo: lo.toString(), hi: hi.toString() };
+}
 import type {
   TokenCreateRequest,
   TokenCreateResponse,
@@ -246,7 +291,7 @@ class TokenService {
       chainId: 2,
       enforceDaoLaunchConstraints: true,
     };
-    const data: AssetLaunchResponse = await assetService.launchAsset(launch);
+    const data: AssetLaunchResponse = await this.launchAsset(launch);
     const response: TokenCreateResponse = {
       success: data.success !== false,
       token_id: data.asset_id || data.token_id || '',
@@ -613,8 +658,193 @@ class TokenService {
     console.log('[TokenService] Tokens burned:', data.amount_burned);
     return data;
   }
+
+  /** GET /api/v1/assets/balances/{address} with /token/balances/{address} fallback. */
+  async getBalancesForAddress(address: string): Promise<
+    Array<{
+      asset_id?: string;
+      token_id?: string;
+      name?: string;
+      symbol?: string;
+      balance?: string | number;
+      decimals?: number;
+      total_supply?: string | number;
+    }>
+  > {
+    const addr = address.startsWith('did:zhtp:')
+      ? address.substring('did:zhtp:'.length)
+      : address;
+    try {
+      const data = await quicRequest<{
+        balances?: Array<Record<string, unknown>>;
+      }>(`/api/v1/assets/balances/${addr}`);
+      return (data.balances || []) as Array<{
+        asset_id?: string;
+        token_id?: string;
+        name?: string;
+        symbol?: string;
+        balance?: string | number;
+        decimals?: number;
+        total_supply?: string | number;
+      }>;
+    } catch {
+      const data = await quicRequest<{
+        balances?: Array<Record<string, unknown>>;
+      }>(`/api/v1/token/balances/${addr}`);
+      return (data.balances || []) as Array<{
+        asset_id?: string;
+        token_id?: string;
+        name?: string;
+        symbol?: string;
+        balance?: string | number;
+        decimals?: number;
+        total_supply?: string | number;
+      }>;
+    }
+  }
+
+  /** GET /api/v1/assets (fallback: /api/v1/token/list) — returns raw list. */
+  async listAssets(): Promise<
+    Array<{
+      asset_id: string;
+      name: string;
+      symbol: string;
+      decimals: number;
+      total_supply: string | number;
+      dao_class?: string;
+      share_link?: string;
+    }>
+  > {
+    try {
+      const data = await publicQuicRequest<{
+        assets?: Array<Record<string, unknown>>;
+        count?: number;
+      }>('/api/v1/assets');
+      return (data.assets || []).map((a: any) => ({
+        asset_id: a.asset_id || a.token_id || '',
+        name: a.name || '',
+        symbol: a.symbol || '',
+        decimals: a.decimals ?? 18,
+        total_supply: a.total_supply ?? '0',
+        dao_class: a.dao_class,
+        share_link: a.share_link,
+      }));
+    } catch {
+      const data = await publicQuicRequest<{
+        tokens?: Array<Record<string, unknown>>;
+        count?: number;
+      }>('/api/v1/token/list');
+      return (data.tokens || []).map((a: any) => ({
+        asset_id: a.asset_id || a.token_id || '',
+        name: a.name || '',
+        symbol: a.symbol || '',
+        decimals: a.decimals ?? 18,
+        total_supply: a.total_supply ?? '0',
+        dao_class: a.dao_class,
+        share_link: a.share_link,
+      }));
+    }
+  }
+
+  /** GET /api/v1/assets/{id} (fallback: /api/v1/token/{id}) — returns raw detail. */
+  async getAsset(assetId: string): Promise<{
+    asset_id: string;
+    name: string;
+    symbol: string;
+    decimals: number;
+    total_supply: string | number;
+    share_link?: string;
+  }> {
+    const id = assetId.replace(/^0x/i, '');
+    try {
+      const data = await publicQuicRequest<Record<string, unknown>>(
+        `/api/v1/assets/${id}`,
+      );
+      return {
+        asset_id: (data.asset_id || data.token_id || id) as string,
+        name: (data.name || '') as string,
+        symbol: (data.symbol || '') as string,
+        decimals: (data.decimals ?? 18) as number,
+        total_supply: (data.total_supply ?? '0') as string | number,
+        share_link: data.share_link as string | undefined,
+      };
+    } catch {
+      const data = await publicQuicRequest<Record<string, unknown>>(
+        `/api/v1/token/${id}`,
+      );
+      return {
+        asset_id: (data.asset_id || data.token_id || id) as string,
+        name: (data.name || '') as string,
+        symbol: (data.symbol || '') as string,
+        decimals: (data.decimals ?? 18) as number,
+        total_supply: (data.total_supply ?? '0') as string | number,
+        share_link: data.share_link as string | undefined,
+      };
+    }
+  }
+
+  /** POST /api/v1/assets/launch — real on-chain DAO launch (was AssetService). */
+  async launchAsset(request: AssetLaunchRequest): Promise<AssetLaunchResponse> {
+    const decimals = request.decimals ?? 18;
+    const symbol = request.symbol.trim().toUpperCase();
+    const name = request.name.trim();
+    const treasuryKeyIdHex = (
+      request.treasuryKeyIdHex || DEFAULT_DAO_TREASURY_KEY_ID_HEX
+    )
+      .trim()
+      .replace(/^0x/i, '');
+    const chainId = request.chainId ?? 2;
+    const daoClass = request.daoClass ?? 0;
+    const burnBps = request.burnBps ?? 0;
+
+    if (!/^[A-Z]+$/.test(symbol) || symbol.length < 1 || symbol.length > 6) {
+      throw new Error('Symbol must be A–Z only, length 1–6 (DAO launch UI constraints)');
+    }
+    const wholeNum = Number(request.initialSupplyWhole);
+    if (!Number.isFinite(wholeNum) || wholeNum < 1000) {
+      throw new Error('Initial supply must be at least 1000 whole units');
+    }
+
+    try {
+      const feeConfig = await publicQuicRequest<Record<string, unknown>>(
+        '/api/v1/blockchain/fee-config',
+      );
+      await nativeIdentityProvisioning.setFeeConfig(JSON.stringify(feeConfig));
+    } catch (err) {
+      console.warn('[TokenService] Fee config refresh failed:', err);
+    }
+
+    const { lo, hi } = wholeSupplyToAtomsLoHi(request.initialSupplyWhole, decimals);
+
+    const signingResult = await nativeIdentityProvisioning.signAssetLaunchTransaction({
+      name,
+      symbol,
+      initialSupplyAtomsLo: lo,
+      initialSupplyAtomsHi: hi,
+      decimals,
+      treasuryKeyIdHex,
+      daoClass,
+      burnBps,
+      chainId,
+    });
+
+    const data = await quicRequest<AssetLaunchResponse>('/api/v1/assets/launch', {
+      method: 'POST',
+      body: JSON.stringify({
+        signed_tx: signingResult.signed_tx,
+        enforce_dao_launch_constraints:
+          request.enforceDaoLaunchConstraints !== false,
+      }),
+    });
+
+    if (!data.asset_id && data.token_id) {
+      data.asset_id = data.token_id;
+    }
+    data.token_id = data.asset_id;
+    return data;
+  }
 }
 
 const tokenServiceInstance = new TokenService();
 export default tokenServiceInstance;
-export { TokenService, resolveAssetId };
+export { TokenService, resolveAssetId, AssetLaunchRequest, AssetLaunchResponse };

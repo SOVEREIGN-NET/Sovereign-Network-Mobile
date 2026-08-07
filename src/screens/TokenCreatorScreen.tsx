@@ -13,7 +13,6 @@ import {
   Platform,
   Alert,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -24,17 +23,13 @@ import {
 } from '../components';
 import { colors, spacing, typography, borderRadius } from '../theme';
 import tokenService from '../services/TokenService';
-import assetService from '../services/AssetService';
 import domainService, {
   DOMAIN_REGISTRATION_FEE_SOV,
 } from '../services/DomainService';
 import { useAuth } from '../hooks/useAuth';
 import { useWalletList } from '../hooks/useWalletList';
 import { TokenCreateRequest } from '../types/token';
-
-// Storage keys
-const TRACKED_TOKENS_KEY = 'sov:tracked_tokens';
-const LEGACY_CREATED_TOKENS_KEY = 'sov:created_tokens';
+import { saveTrackedTokenId } from '../utils/trackedTokens';
 
 interface CreateFormErrors {
   name?: string;
@@ -52,6 +47,33 @@ interface SubmitStatus {
 interface TokenCreatorScreenProps {
   onClose?: () => void;
 }
+
+// ─── Helpers extracted for lower cognitive complexity ────────────────────────
+
+const pollForAssetConfirmation = async (assetId: string): Promise<boolean> => {
+  const MAX_POLLS = 30;
+  const POLL_INTERVAL_MS = 2000;
+
+  for (let i = 0; i < MAX_POLLS; i++) {
+    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+    try {
+      const info = await tokenService.getAsset(assetId);
+      if (info?.asset_id) {
+        console.log(
+          '[TokenCreatorScreen] Asset confirmed:',
+          info.asset_id,
+          info.dao_class,
+        );
+        return true;
+      }
+    } catch {
+      // not yet on chain — keep polling
+    }
+  }
+  return false;
+};
+
+// ─── Component ──────────────────────────────────────────────────────────────
 
 const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
   const insets = useSafeAreaInsets();
@@ -109,11 +131,10 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
       }
     }
 
-    if (decimals) {
-      const dec = Number.parseInt(decimals, 10);
-      if (Number.isNaN(dec) || dec < 0 || dec > 18) {
-        newErrors.decimals = 'Decimals must be between 0 and 18';
-      }
+    // Flattened: single condition instead of nested if
+    const dec = Number.parseInt(decimals, 10);
+    if (decimals && (Number.isNaN(dec) || dec < 0 || dec > 18)) {
+      newErrors.decimals = 'Decimals must be between 0 and 18';
     }
 
     if (maxSupply.trim()) {
@@ -141,7 +162,8 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
 
     try {
       const symbolUpper = sym.trim().toUpperCase();
-      const available = await assetService.checkSymbolAvailable(symbolUpper);
+      const result = await tokenService.checkSymbolAvailable(symbolUpper);
+      const available = result.available;
 
       setSymbolStatus({
         available,
@@ -156,6 +178,68 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
       setSymbolStatus({ available: null, checking: false });
     }
   };
+
+  // Domain registration (extracted to reduce nesting in handleCreate)
+  const registerDomainForAsset = async (assetId: string) => {
+    const label = symbol
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '');
+    const fullDomain = `${label || 'dao'}.sov`;
+    if (!primaryWallet?.id || String(primaryWallet.id).length !== 64) {
+      Alert.alert(
+        'Wallet required',
+        'Primary wallet needed for domain fee. Launch is already complete.',
+        [{ text: 'OK' }],
+      );
+      return;
+    }
+    try {
+      await domainService.registerDomain({
+        domain: fullDomain,
+        primary_wallet_id: String(primaryWallet.id),
+        asset_id: assetId,
+      });
+      Alert.alert(
+        'Domain claimed',
+        `${fullDomain} bound to asset_id ${assetId}`,
+        [{ text: 'OK' }],
+      );
+    } catch (domainErr: unknown) {
+      const msg =
+        domainErr instanceof Error
+          ? domainErr.message
+          : 'Domain registration failed';
+      Alert.alert(
+        'Domain failed — launch kept',
+        `${msg}\n\nYour DAO (asset_id ${assetId}) remains valid. Retry domain later.`,
+        [{ text: 'OK' }],
+      );
+    }
+  };
+
+  // M4: optional domain claim is a separate tx. Failure must not undo launch.
+  const offerDomainClaim = (assetId: string): Promise<void> =>
+    new Promise(resolve => {
+      Alert.alert(
+        'Claim .sov domain?',
+        `Launch succeeded.\nasset_id: ${assetId}\n\nDomain is optional (${DOMAIN_REGISTRATION_FEE_SOV} SOV). Skip anytime — launch stays valid.`,
+        [
+          {
+            text: 'Skip',
+            style: 'cancel',
+            onPress: () => resolve(),
+          },
+          {
+            text: 'Claim domain',
+            onPress: async () => {
+              await registerDomainForAsset(assetId);
+              resolve();
+            },
+          },
+        ],
+      );
+    });
 
   // Handle token creation
   const handleCreate = async () => {
@@ -190,33 +274,7 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
       const shareLink = `zhtp://asset/${assetId}`;
 
       // Save asset_id to tracked storage (with legacy-key migration)
-      try {
-        const trackedTokensJson = await AsyncStorage.getItem(TRACKED_TOKENS_KEY);
-        let trackedTokens: string[] = trackedTokensJson
-          ? JSON.parse(trackedTokensJson)
-          : [];
-
-        if (trackedTokens.length === 0) {
-          const legacyCreatedTokensJson = await AsyncStorage.getItem(
-            LEGACY_CREATED_TOKENS_KEY,
-          );
-          if (legacyCreatedTokensJson) {
-            trackedTokens = JSON.parse(legacyCreatedTokensJson);
-          }
-        }
-
-        if (assetId && !trackedTokens.includes(assetId)) {
-          trackedTokens.push(assetId);
-          await AsyncStorage.setItem(
-            TRACKED_TOKENS_KEY,
-            JSON.stringify(trackedTokens),
-          );
-          await AsyncStorage.removeItem(LEGACY_CREATED_TOKENS_KEY);
-          console.log('[TokenCreatorScreen] Saved tracked asset_id:', assetId);
-        }
-      } catch (storageError) {
-        console.warn('[TokenCreatorScreen] Failed to save asset_id to storage:', storageError);
-      }
+      await saveTrackedTokenId(assetId);
 
       setStatus({
         type: 'success',
@@ -224,27 +282,7 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
       });
 
       // Poll until asset is visible on chain (sovereign assets API)
-      const MAX_POLLS = 30;
-      const POLL_INTERVAL_MS = 2000;
-      let confirmed = false;
-
-      for (let i = 0; i < MAX_POLLS; i++) {
-        await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
-        try {
-          const info = await assetService.getAsset(assetId);
-          if (info && info.asset_id) {
-            confirmed = true;
-            console.log(
-              '[TokenCreatorScreen] Asset confirmed:',
-              info.asset_id,
-              info.dao_class,
-            );
-            break;
-          }
-        } catch {
-          // not yet on chain — keep polling
-        }
-      }
+      const confirmed = await pollForAssetConfirmation(assetId);
 
       setStatus({
         type: 'success',
@@ -253,68 +291,7 @@ const TokenCreatorScreen: React.FC<TokenCreatorScreenProps> = ({ onClose }) => {
           : `Submitted. asset_id: ${assetId}\n${shareLink}`,
       });
 
-      // M4: optional domain claim is a separate tx. Failure must not undo launch.
-      const offerDomainClaim = (): Promise<void> =>
-        new Promise(resolve => {
-          Alert.alert(
-            'Claim .sov domain?',
-            `Launch succeeded.\nasset_id: ${assetId}\n\nDomain is optional (${DOMAIN_REGISTRATION_FEE_SOV} SOV). Skip anytime — launch stays valid.`,
-            [
-              {
-                text: 'Skip',
-                style: 'cancel',
-                onPress: () => resolve(),
-              },
-              {
-                text: 'Claim domain',
-                onPress: () => {
-                  const label = symbol
-                    .trim()
-                    .toLowerCase()
-                    .replace(/[^a-z0-9-]/g, '');
-                  const fullDomain = `${label || 'dao'}.sov`;
-                  if (
-                    !primaryWallet?.id ||
-                    String(primaryWallet.id).length !== 64
-                  ) {
-                    Alert.alert(
-                      'Wallet required',
-                      'Primary wallet needed for domain fee. Launch is already complete.',
-                      [{ text: 'OK', onPress: () => resolve() }],
-                    );
-                    return;
-                  }
-                  void (async () => {
-                    try {
-                      await domainService.registerDomain({
-                        domain: fullDomain,
-                        primary_wallet_id: String(primaryWallet.id),
-                        asset_id: assetId,
-                      });
-                      Alert.alert(
-                        'Domain claimed',
-                        `${fullDomain} bound to asset_id ${assetId}`,
-                        [{ text: 'OK', onPress: () => resolve() }],
-                      );
-                    } catch (domainErr: unknown) {
-                      const msg =
-                        domainErr instanceof Error
-                          ? domainErr.message
-                          : 'Domain registration failed';
-                      Alert.alert(
-                        'Domain failed — launch kept',
-                        `${msg}\n\nYour DAO (asset_id ${assetId}) remains valid. Retry domain later.`,
-                        [{ text: 'OK', onPress: () => resolve() }],
-                      );
-                    }
-                  })();
-                },
-              },
-            ],
-          );
-        });
-
-      await offerDomainClaim();
+      await offerDomainClaim(assetId);
 
       setName('');
       setSymbol('');
