@@ -2,16 +2,14 @@
  * Token / asset registry hook
  *
  * Single source of truth for "what assets exist on this chain". Fetches from
- * GET /api/v1/assets (TokenService falls back to legacy /token/list) and caches
- * at module scope so every caller (balance hooks, send, receive, domain
- * registration) shares one copy.
+ * GET /api/v1/token/list and caches at module scope so every caller (balance
+ * hooks, send, receive, domain registration) shares one copy.
  *
- * Do NOT hardcode asset IDs anywhere else — resolve via bySymbol() / byId().
- * IDs are dual-written as asset_id / token_id; match via {@link resolveAssetId}.
+ * Do NOT hardcode token IDs anywhere else — resolve via bySymbol() / byId().
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import tokenService, { resolveAssetId } from '../services/TokenService';
+import tokenService from '../services/TokenService';
 import type { TokenListItem } from '../types/token';
 
 // Module-level cache: one in-flight fetch and one cached result shared across
@@ -88,7 +86,7 @@ export const useTokenRegistry = (): TokenRegistry => {
 
   const byId = useCallback(
     (tokenId: string) =>
-      tokens.find(t => resolveAssetId(t) === tokenId || t.token_id === tokenId),
+      tokens.find(t => t.token_id === tokenId),
     [tokens],
   );
 

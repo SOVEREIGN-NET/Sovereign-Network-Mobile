@@ -7,7 +7,6 @@ import { quicRequest } from './quic';
 import { nativeIdentityProvisioning } from './NativeIdentityProvisioning';
 import tokenService from './TokenService';
 import { resolveTokenBySymbol } from '../hooks/useTokenRegistry';
-import { resolveAssetId } from '../types/token';
 import { maskIdentifier } from '../utils/maskIdentifier';
 import type {
   DomainRegisterRequest,
@@ -95,7 +94,7 @@ class DomainService {
 
     // 1. Resolve SOV token id from the registry — never hardcode (see useTokenRegistry).
     const sovToken = await resolveTokenBySymbol('SOV');
-    const sovId = sovToken ? resolveAssetId(sovToken) : '';
+    const sovId = sovToken ? sovToken.token_id : '';
     if (!sovId) {
       throw new Error('SOV token not found in registry — cannot build domain fee tx');
     }
